@@ -1,0 +1,104 @@
+"""aeroai CLI: ingest -> weather -> build -> train -> drift."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import pandas as pd
+
+from aeroai.aqi import daily_aqi
+from aeroai.config import load_config, resolve
+from aeroai.features import build_features, daily_weather
+from aeroai.validate import validate_hourly
+
+
+def cmd_ingest(cfg):
+    from aeroai.ingest.cpcb import load_cpcb_dir
+
+    hourly = load_cpcb_dir(resolve(cfg, "raw_cpcb_dir"))
+    report = validate_hourly(hourly, cfg["quality"]["max_missing_pct"])
+    out = resolve(cfg, "hourly")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    hourly.to_parquet(out)
+    mon = resolve(cfg, "monitoring_dir")
+    mon.mkdir(parents=True, exist_ok=True)
+    (mon / "quality_report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps({k: report[k] for k in ("rows", "start", "end", "warnings")}, indent=2))
+
+
+def cmd_weather(cfg):
+    from aeroai.ingest.weather import fetch_weather
+
+    hourly = pd.read_parquet(resolve(cfg, "hourly"))
+    wx = fetch_weather(cfg["station"]["lat"], cfg["station"]["lon"],
+                       str(hourly.index.min().date()), str(hourly.index.max().date()))
+    out = resolve(cfg, "weather_raw")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wx.to_parquet(out)
+    print(f"weather rows: {len(wx)}")
+
+
+def cmd_build(cfg):
+    q = cfg["quality"]
+    hourly = pd.read_parquet(resolve(cfg, "hourly"))
+    daily = daily_aqi(hourly, q["min_hours_24h"], q["min_hours_8h"], q["min_pollutants"])
+    daily.to_parquet(resolve(cfg, "daily"))
+    print(f"daily rows: {len(daily)}, valid AQI days: {int(daily['AQI'].notna().sum())}")
+
+
+def _load_xy(cfg):
+    daily = pd.read_parquet(resolve(cfg, "daily"))
+    wx_path = resolve(cfg, "weather_raw")
+    wx = daily_weather(pd.read_parquet(wx_path)) if wx_path.exists() else None
+    f = cfg["features"]
+    return build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx)
+
+
+def cmd_train(cfg):
+    from aeroai import train as T
+
+    X, y = _load_xy(cfg)
+    report = T.evaluate(X, y, cfg)
+    mon = resolve(cfg, "monitoring_dir")
+    mon.mkdir(parents=True, exist_ok=True)
+    (mon / "training_report.json").write_text(json.dumps(report, indent=2))
+    for n, r in report["results"].items():
+        print(f"{n:12s} RMSE={r['rmse']:7.2f} MAE={r['mae']:7.2f} "
+              f"skill={r['skill_vs_persistence']:+.3f} folds={r['fold_rmse']}")
+    print("gate:", report["gate"])
+    if cfg["mlflow"]["enabled"]:
+        T.log_mlflow(cfg, report)
+    if report["gate"]["promote"]:
+        p = T.fit_and_save_champion(X, y, cfg, report, resolve(cfg, "model_dir"),
+                                    str(X.index.max().date()))
+        print("PROMOTED ->", p)
+    else:
+        print("NOT promoted: model does not beat persistence by the required margin.")
+
+
+def cmd_drift(cfg):
+    from aeroai.monitoring.drift import drift_report
+
+    X, _ = _load_xy(cfg)
+    rep = drift_report(X)
+    mon = resolve(cfg, "monitoring_dir")
+    mon.mkdir(parents=True, exist_ok=True)
+    (mon / "drift_report.json").write_text(json.dumps(rep, indent=2))
+    print(json.dumps({k: rep[k] for k in ("max_psi", "drifted_features")}, indent=2))
+
+
+COMMANDS = {"ingest": cmd_ingest, "weather": cmd_weather, "build": cmd_build,
+            "train": cmd_train, "drift": cmd_drift}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="aeroai")
+    ap.add_argument("command", choices=COMMANDS)
+    ap.add_argument("--config", default=None)
+    args = ap.parse_args(argv)
+    COMMANDS[args.command](load_config(args.config))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

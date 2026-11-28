@@ -1,0 +1,94 @@
+"""FastAPI service: /health, /forecast (API-key protected), /metrics (Prometheus)."""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import time
+from datetime import timedelta
+
+import pandas as pd
+from fastapi import Depends, FastAPI, Header, HTTPException
+from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
+from xgboost import XGBRegressor
+
+from aeroai.aqi import aqi_category
+from aeroai.config import load_config, resolve
+from aeroai.features import build_features, daily_weather
+
+REQS = Counter("aeroai_requests_total", "HTTP requests", ["endpoint", "status"])
+LAT = Histogram("aeroai_request_seconds", "Request latency", ["endpoint"])
+LAST_AQI = Gauge("aeroai_last_forecast_aqi", "Most recent next-day AQI forecast")
+DATA_AGE = Gauge("aeroai_data_age_days", "Age of the newest daily observation")
+MAX_PSI = Gauge("aeroai_drift_max_psi", "Max feature PSI from the latest drift report")
+
+app = FastAPI(title="AeroAI", version="2.0.0")
+app.mount("/metrics", make_asgi_app())
+
+
+def require_key(x_api_key: str | None = Header(default=None)) -> None:
+    expected = os.environ.get("AEROAI_API_KEY")
+    if not expected:
+        if os.environ.get("AEROAI_ENV") == "dev":
+            return
+        raise HTTPException(503, "API key not configured")
+    if not x_api_key or not hmac.compare_digest(x_api_key, expected):
+        raise HTTPException(401, "invalid API key")
+
+
+def _load():
+    cfg = load_config()
+    model_dir = resolve(cfg, "model_dir")
+    meta = json.loads((model_dir / "metadata.json").read_text())
+    model = XGBRegressor()
+    model.load_model(model_dir / "model.json")
+    return cfg, meta, model
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/forecast", dependencies=[Depends(require_key)])
+def forecast():
+    t0 = time.time()
+    try:
+        cfg, meta, model = _load()
+    except FileNotFoundError:
+        REQS.labels("forecast", "503").inc()
+        raise HTTPException(503, "no promoted model available") from None
+
+    daily = pd.read_parquet(resolve(cfg, "daily"))
+    wx_path = resolve(cfg, "weather_raw")
+    wx = daily_weather(pd.read_parquet(wx_path)) if wx_path.exists() else None
+    f = cfg["features"]
+    X, _ = build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx)
+
+    last_day = X.index.max()
+    age = (pd.Timestamp.now().normalize() - last_day).days
+    DATA_AGE.set(age)
+    if age > cfg["quality"]["max_stale_days"]:
+        REQS.labels("forecast", "503").inc()
+        raise HTTPException(503, f"latest data is {age} days old; forecast blocked")
+
+    row = X.loc[[last_day], meta["features"]]
+    pred = float(model.predict(row)[0])
+    LAST_AQI.set(pred)
+
+    drift_file = resolve(cfg, "monitoring_dir") / "drift_report.json"
+    if drift_file.exists():
+        mp = json.loads(drift_file.read_text()).get("max_psi")
+        if mp is not None:
+            MAX_PSI.set(mp)
+
+    REQS.labels("forecast", "200").inc()
+    LAT.labels("forecast").observe(time.time() - t0)
+    return {
+        "forecast_for": str((last_day + timedelta(days=1)).date()),
+        "predicted_aqi": round(pred, 1),
+        "category": str(aqi_category(pd.Series([pred])).iloc[0]),
+        "based_on_data_through": str(last_day.date()),
+        "model_trained_at": meta["trained_at"],
+        "note": "Model estimate of CPCB-method daily AQI, not an official CPCB forecast.",
+    }

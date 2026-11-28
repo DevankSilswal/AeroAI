@@ -1,0 +1,39 @@
+station:
+  name: "Dehradun (CPCB/UKPCB station - set after data download)"
+  lat: 30.2694
+  lon: 78.0442
+
+paths:
+  raw_cpcb_dir: data/raw/cpcb
+  weather_raw: data/raw/weather_hourly.parquet
+  hourly: data/processed/hourly.parquet
+  daily: data/processed/daily.parquet
+  model_dir: models/champion
+  monitoring_dir: data/monitoring
+
+quality:
+  min_hours_24h: 16        # CPCB: >=16 valid hours for a 24h average
+  min_hours_8h: 6          # CPCB: >=6 valid hours for an 8h average
+  min_pollutants: 3        # CPCB: >=3 sub-indices, one must be PM2.5 or PM10
+  max_missing_pct: 40.0    # per key pollutant, hard fail above this
+  max_stale_days: 3        # forecast is blocked if latest data is older
+
+features:
+  lags: [1, 2, 3, 7]
+  roll_windows: [3, 7, 14]
+  # Verify these dates before trusting event features.
+  diwali_dates: ["2019-10-27", "2020-11-14", "2021-11-04", "2022-10-24",
+                 "2023-11-12", "2024-11-01", "2025-10-20", "2026-11-08"]
+
+training:
+  n_splits: 4
+  test_days: 90
+  min_train_days: 365
+  min_skill: 0.05          # must beat persistence RMSE by >= 5%
+  min_folds_won_pct: 0.6   # ...and win in >= 60% of folds
+  device: cpu              # "cuda" on a GPU machine
+  seed: 42
+
+mlflow:
+  enabled: false
+  experiment: aeroai-v2

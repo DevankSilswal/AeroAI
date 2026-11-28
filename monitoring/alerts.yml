@@ -1,0 +1,18 @@
+groups:
+  - name: aeroai
+    rules:
+      - alert: AeroAIDataStale
+        expr: aeroai_data_age_days > 3
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Newest observation is older than 3 days; forecasts are blocked"}
+      - alert: AeroAIFeatureDrift
+        expr: aeroai_drift_max_psi > 0.25
+        for: 6h
+        labels: {severity: info}
+        annotations: {summary: "Sustained feature drift (PSI>0.25); review before retraining"}
+      - alert: AeroAIApiDown
+        expr: up{job="aeroai-api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "AeroAI API is unreachable"}
