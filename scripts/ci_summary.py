@@ -1,4 +1,4 @@
-"""Print a markdown summary of the last pipeline run (used for the GitHub job summary)."""
+"""Publish a consolidated Markdown summary for the staged CI pipeline."""
 import json
 from pathlib import Path
 
@@ -10,28 +10,52 @@ def load(name):
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-q, t, d = load("quality_report.json"), load("training_report.json"), load("drift_report.json")
-peak = q.get("solar_peak_hour")
-peak = f"{peak}:00" if peak is not None else "n/a"
+q = load("quality_report.json")
+t = load("training_report.json")
+d = load("drift_report.json")
+promotion = load("promotion_result.json")
+forecast_path = Path("forecast.json")
+forecast = json.loads(forecast_path.read_text()) if forecast_path.exists() else {}
+
 print("### AeroAI pipeline run")
 print()
 print("| Stage | Result |")
 print("|---|---|")
-print(f"| Ingest + validate | {q.get('rows', '?')} hourly rows, {q.get('start', '?')[:10]} -> "
-      f"{q.get('end', '?')[:10]}, data age {q.get('data_age_days', '?')} d, "
-      f"solar peak {peak} |")
+
+if q:
+    peak = q.get("solar_peak_hour")
+    peak = f"{peak}:00" if peak is not None else "n/a"
+    start = str(q.get("start", "?"))[:10]
+    end = str(q.get("end", "?"))[:10]
+    print(f"| CPCB ingest + validation | {q.get('rows', '?')} hourly rows, "
+          f"{start} → {end}, age {q.get('data_age_days', '?')} d, solar peak {peak} |")
+
 if t:
-    g = t["gate"]
-    print(f"| Train (walk-forward) | {t['n_folds']} folds, {t['n_rows']} labelled days |")
-    verdict = "PASS" if g["promote"] else "NOT PROMOTED"
-    print(f"| Gate | skill {g['skill']:+.1%}, 90% CI {g.get('skill_ci90')}, "
-          f"folds won {g['folds_won_pct']:.0%} -> **{verdict}** |")
+    gate = t["gate"]
+    verdict = "PASS" if gate.get("promote") else "REJECTED"
+    ci = gate.get("skill_ci90", "n/a")
+    print(f"| Walk-forward comparison | {t.get('n_folds', '?')} folds, "
+          f"{t.get('n_rows', '?')} labelled days |")
+    print(f"| Statistical gate | {verdict}: skill {gate.get('skill', 0):+.1%}, "
+          f"90% CI {ci}, folds won {gate.get('folds_won_pct', 0):.0%} |")
+
+if promotion:
+    state = "NEW CANDIDATE PROMOTED" if promotion.get("promoted") else "EXISTING CHAMPION RETAINED"
+    print(f"| Champion decision | **{state}** — {promotion.get('reason', 'n/a')} |")
+    print(f"| Champion integrity | {'SHA256 verified' if promotion.get('champion_available') else 'INVALID / MISSING'} |")
+
 if d:
-    print(f"| Drift | {d.get('share_flagged')} of {d.get('features_scored')} features flagged -> "
-          f"{'DRIFT' if d.get('drift_detected') else 'ok'} |")
+    print(f"| Feature drift | {d.get('share_flagged')} of {d.get('features_scored')} features flagged → "
+          f"{'DRIFT' if d.get('drift_detected') else 'within threshold'} |")
+
+if forecast:
+    print(f"| Forecast API | AQI {forecast.get('predicted_aqi', 'n/a')} for "
+          f"{forecast.get('forecast_for', 'n/a')} ({forecast.get('category', 'n/a')}) |")
+
 if t:
     print()
-    print("| Model | RMSE | MAE | skill vs persistence |")
-    print("|---|---|---|---|")
-    for name, r in t["results"].items():
-        print(f"| {name} | {r['rmse']:.2f} | {r['mae']:.2f} | {r['skill_vs_persistence']:+.1%} |")
+    print("| Model | RMSE | MAE | Skill vs persistence |")
+    print("|---|---:|---:|---:|")
+    for name, result in t.get("results", {}).items():
+        print(f"| {name} | {result['rmse']:.2f} | {result['mae']:.2f} | "
+              f"{result['skill_vs_persistence']:+.1%} |")
