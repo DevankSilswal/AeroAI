@@ -36,6 +36,7 @@ training:
   min_folds_won_pct: 0.6   # ...and win in >= 60% of folds
   device: cpu              # "cuda" on a GPU machine
   seed: 42
+  subindex_experiment: true   # also evaluate per-pollutant sub-index forecasting (max of them)
 
 mlflow:
   enabled: false

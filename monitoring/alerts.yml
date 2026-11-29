@@ -7,10 +7,10 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "Newest observation is older than 3 days; forecasts are blocked"}
       - alert: AeroAIFeatureDrift
-        expr: aeroai_drift_max_psi > 0.25
-        for: 6h
+        expr: aeroai_drift_share_flagged >= 0.5
+        for: 2d
         labels: {severity: info}
-        annotations: {summary: "Sustained feature drift (PSI>0.25); review before retraining"}
+        annotations: {summary: "Half or more of the features are beyond their historical noise level; check model error before retraining"}
       - alert: AeroAIApiDown
         expr: up{job="aeroai-api"} == 0
         for: 2m

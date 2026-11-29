@@ -6,7 +6,23 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(os.environ.get("AEROAI_PROJECT_ROOT", Path(__file__).resolve().parents[2])).resolve()
+
+def _find_root() -> Path:
+    """Project root: AEROAI_PROJECT_ROOT if set, else the source checkout, else the cwd.
+
+    When the package is pip-installed (e.g. in the Docker image) `__file__` lives in
+    site-packages, so the checkout-relative guess is wrong; then use the working directory.
+    """
+    env = os.environ.get("AEROAI_PROJECT_ROOT")
+    if env:
+        return Path(env).resolve()
+    here = Path(__file__).resolve().parents[2]
+    if (here / "configs" / "config.yaml").exists():
+        return here
+    return Path.cwd().resolve()
+
+
+ROOT = _find_root()
 
 
 def load_config(path: str | os.PathLike | None = None) -> dict:

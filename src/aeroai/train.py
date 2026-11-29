@@ -47,6 +47,25 @@ def make_folds(dates: pd.DatetimeIndex, n_splits: int, test_days: int, min_train
     return folds
 
 
+def skill_ci(y, p_model, p_base, block: int = 7, n_boot: int = 2000, seed: int = 42,
+             alpha: float = 0.10) -> tuple[float, float]:
+    """Moving-block bootstrap CI of skill = 1 - RMSE(model)/RMSE(baseline) over test days.
+
+    Daily errors are autocorrelated, so whole `block`-day chunks are resampled together.
+    Returns the (alpha/2, 1 - alpha/2) percentiles.
+    """
+    y, pm, pb = (np.asarray(v, dtype=float) for v in (y, p_model, p_base))
+    e_m, e_b = (y - pm) ** 2, (y - pb) ** 2
+    n = len(y)
+    rng = np.random.default_rng(seed)
+    n_blocks = -(-n // block)
+    starts = rng.integers(0, max(n - block + 1, 1), size=(n_boot, n_blocks))
+    idx = (starts[:, :, None] + np.arange(block)).reshape(n_boot, -1)[:, :n]
+    skills = 1 - np.sqrt(e_m[idx].mean(axis=1)) / np.sqrt(e_b[idx].mean(axis=1))
+    lo, hi = np.quantile(skills, [alpha / 2, 1 - alpha / 2])
+    return float(lo), float(hi)
+
+
 def _xgb(cfg: dict) -> XGBRegressor:
     return XGBRegressor(
         n_estimators=400, max_depth=4, learning_rate=0.03, subsample=0.8,
@@ -73,13 +92,33 @@ def _fit_predict(name: str, Xtr, ytr, Xte, cfg: dict) -> np.ndarray:
     return model.predict(Xte)
 
 
-def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict) -> dict:
+def _subindex_predict(Xtr, Xte, sub_tr: pd.DataFrame, cfg: dict) -> np.ndarray:
+    """One XGBoost per pollutant sub-index (next day); AQI = max of the predicted sub-indices."""
+    preds = []
+    for col in sub_tr.columns:
+        ok = sub_tr[col].notna().to_numpy()
+        if ok.sum() < 100:
+            continue
+        m = _xgb(cfg)
+        m.fit(Xtr[ok], sub_tr[col][ok])
+        preds.append(m.predict(Xte))
+    return np.max(preds, axis=0)
+
+
+def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict,
+             sub_targets: pd.DataFrame | None = None) -> dict:
+    """Walk-forward comparison. `sub_targets` (next-day sub-indices, aligned to X) adds the
+    experimental 'xgb_subindex' model; the promotion gate still judges plain 'xgboost'."""
     t = cfg["training"]
     lab = y.notna() & X["AQI"].notna()
     X, y = X[lab], y[lab]
+    if sub_targets is not None:
+        sub_targets = sub_targets[lab]
     folds = make_folds(X.index, t["n_splits"], t["test_days"], t["min_train_days"])
 
     names = ["persistence", "climatology", "ridge", "xgboost"]
+    if sub_targets is not None:
+        names.append("xgb_subindex")
     oof = {n: [] for n in names}
     fold_rmse = {n: [] for n in names}
     idx_all, y_all = [], []
@@ -89,7 +128,10 @@ def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict) -> dict:
         idx_all.append(Xte.index)
         y_all.append(yte.to_numpy())
         for n in names:
-            p = _fit_predict(n, Xtr, ytr, Xte, cfg)
+            if n == "xgb_subindex":
+                p = _subindex_predict(Xtr, Xte, sub_targets.iloc[tr], cfg)
+            else:
+                p = _fit_predict(n, Xtr, ytr, Xte, cfg)
             oof[n].append(p)
             fold_rmse[n].append(rmse(yte, p))
 
@@ -122,7 +164,14 @@ def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict) -> dict:
         "folds_won_pct": float(wins),
         "min_folds_won_pct": t["min_folds_won_pct"],
     }
-    gate["promote"] = bool(gate["skill"] >= t["min_skill"] and wins >= t["min_folds_won_pct"])
+    ci_lo, ci_hi = skill_ci(y_cat, np.concatenate(oof["xgboost"]),
+                            np.concatenate(oof["persistence"]), seed=t["seed"])
+    gate["skill_ci90"] = [round(ci_lo, 4), round(ci_hi, 4)]
+    gate["promote"] = bool(
+        gate["skill"] >= t["min_skill"]
+        and wins >= t["min_folds_won_pct"]
+        and ci_lo > 0  # the improvement must be distinguishable from noise
+    )
     return {"n_folds": len(folds), "n_rows": int(len(X)), "results": results, "gate": gate}
 
 

@@ -20,7 +20,8 @@ REQS = Counter("aeroai_requests_total", "HTTP requests", ["endpoint", "status"])
 LAT = Histogram("aeroai_request_seconds", "Request latency", ["endpoint"])
 LAST_AQI = Gauge("aeroai_last_forecast_aqi", "Most recent next-day AQI forecast")
 DATA_AGE = Gauge("aeroai_data_age_days", "Age of the newest daily observation")
-MAX_PSI = Gauge("aeroai_drift_max_psi", "Max feature PSI from the latest drift report")
+DRIFT_SHARE = Gauge("aeroai_drift_share_flagged",
+                    "Share of features beyond their noise threshold (latest drift report)")
 
 app = FastAPI(title="AeroAI", version="2.0.0")
 app.mount("/metrics", make_asgi_app())
@@ -78,9 +79,9 @@ def forecast():
 
     drift_file = resolve(cfg, "monitoring_dir") / "drift_report.json"
     if drift_file.exists():
-        mp = json.loads(drift_file.read_text()).get("max_psi")
-        if mp is not None:
-            MAX_PSI.set(mp)
+        share = json.loads(drift_file.read_text()).get("share_flagged")
+        if share is not None:
+            DRIFT_SHARE.set(share)
 
     REQS.labels("forecast", "200").inc()
     LAT.labels("forecast").observe(time.time() - t0)

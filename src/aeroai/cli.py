@@ -64,7 +64,12 @@ def cmd_train(cfg):
     from aeroai import train as T
 
     X, y = _load_xy(cfg)
-    report = T.evaluate(X, y, cfg)
+    sub = None
+    if cfg["training"].get("subindex_experiment"):
+        daily = pd.read_parquet(resolve(cfg, "daily"))
+        cols = [c for c in daily.columns if c.endswith("_AQI") and c != "AQI"]
+        sub = daily[cols].reindex(X.index).shift(-1)
+    report = T.evaluate(X, y, cfg, sub_targets=sub)
     mon = resolve(cfg, "monitoring_dir")
     mon.mkdir(parents=True, exist_ok=True)
     (mon / "training_report.json").write_text(json.dumps(report, indent=2))
@@ -79,7 +84,7 @@ def cmd_train(cfg):
                                     str(X.index.max().date()))
         print("PROMOTED ->", p)
     else:
-        print("NOT promoted: model does not beat persistence by the required margin.")
+        print("NOT promoted: needs skill >= min_skill, enough folds won, and a 90% CI above 0.")
 
 
 def cmd_drift(cfg):
@@ -90,7 +95,9 @@ def cmd_drift(cfg):
     mon = resolve(cfg, "monitoring_dir")
     mon.mkdir(parents=True, exist_ok=True)
     (mon / "drift_report.json").write_text(json.dumps(rep, indent=2))
-    print(json.dumps({k: rep[k] for k in ("max_psi", "drifted_features")}, indent=2))
+    print(json.dumps({k: rep[k] for k in ("reference", "features_scored", "share_flagged",
+                                          "drift_detected")}, indent=2))
+    print("most beyond noise:", rep["flagged_features"][:5])
 
 
 COMMANDS = {"ingest": cmd_ingest, "weather": cmd_weather, "build": cmd_build,
