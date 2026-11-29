@@ -54,12 +54,30 @@ def cmd_weather(cfg, args=None):
         print(f"day-ahead forecast rows: {len(fc)} ({fc.index.min()} -> {fc.index.max()})")
 
 
+def cmd_clean(cfg, args=None):
+    from aeroai.clean import clean_hourly
+
+    hourly = pd.read_parquet(resolve(cfg, "hourly"))
+    cleaned, report = clean_hourly(hourly, cfg)
+    cleaned.to_parquet(resolve(cfg, "hourly_clean"))
+    mon = resolve(cfg, "monitoring_dir")
+    mon.mkdir(parents=True, exist_ok=True)
+    (mon / "cleaning_report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+
+
 def cmd_build(cfg, args=None):
     q = cfg["quality"]
-    hourly = pd.read_parquet(resolve(cfg, "hourly"))
+    path = resolve(cfg, "hourly_clean") if q["cleaning"]["enabled"] else resolve(cfg, "hourly")
+    if q["cleaning"]["enabled"] and not path.exists():
+        raise SystemExit("quality.cleaning.enabled is true but hourly_clean.parquet does not "
+                         "exist yet; run `aeroai clean` first")
+    hourly = pd.read_parquet(path)
     daily = daily_aqi(hourly, q["min_hours_24h"], q["min_hours_8h"], q["min_pollutants"])
     daily.to_parquet(resolve(cfg, "daily"))
-    print(f"daily rows: {len(daily)}, valid AQI days: {int(daily['AQI'].notna().sum())}")
+    src = "cleaned" if q["cleaning"]["enabled"] else "raw"
+    print(f"daily rows: {len(daily)}, valid AQI days: {int(daily['AQI'].notna().sum())} "
+          f"(source: {src} hourly)")
 
 
 def _load_xy(cfg):
@@ -118,8 +136,8 @@ def cmd_drift(cfg, args=None):
     print("most beyond noise:", rep["flagged_features"][:5])
 
 
-COMMANDS = {"ingest": cmd_ingest, "weather": cmd_weather, "build": cmd_build,
-            "train": cmd_train, "drift": cmd_drift}
+COMMANDS = {"ingest": cmd_ingest, "clean": cmd_clean, "weather": cmd_weather,
+            "build": cmd_build, "train": cmd_train, "drift": cmd_drift}
 
 
 def main(argv=None):

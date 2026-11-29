@@ -8,6 +8,7 @@ paths:
   weather_raw: data/raw/weather_hourly.parquet
   forecast_raw: data/raw/forecast_prev1.parquet
   hourly: data/processed/hourly.parquet
+  hourly_clean: data/processed/hourly_clean.parquet
   daily: data/processed/daily.parquet
   model_dir: models/champion
   monitoring_dir: data/monitoring
@@ -16,6 +17,12 @@ ingest:
   min_fraction: 0.75      # sub-hourly -> hourly needs >= 75% of readings in the hour
 
 quality:
+  cleaning:
+    enabled: false           # off by default; see src/aeroai/clean.py docstring before enabling
+    # a column stuck on the exact same reading this many hours running is treated as a fault
+    flatline_columns: {BP: 24, WS: 48}
+    # a reading pinned at the sensor's maximum is treated as a fault, not a real extreme
+    saturation_caps: {PM10: 1000.0}
   min_hours_24h: 16        # CPCB: >=16 valid hours for a 24h average
   min_hours_8h: 6          # CPCB: >=6 valid hours for an 8h average
   min_pollutants: 3        # CPCB: >=3 sub-indices, one must be PM2.5 or PM10
