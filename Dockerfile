@@ -5,6 +5,8 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src ./src
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
 RUN pip install ".[serve]" && useradd --create-home --uid 10001 aeroai \
     && mkdir -p /app/data /app/models && chown -R aeroai /app
 
