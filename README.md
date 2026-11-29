@@ -46,8 +46,24 @@ XGBoost, expanding-window folds, per-season RMSE) → gate → `models/champion/
 (native XGBoost JSON, no pickle) → FastAPI `/forecast`.
 
 ## Promotion gate
-XGBoost is promoted only if it beats persistence RMSE by ≥ 5 % **and** wins ≥ 60 % of the
-walk-forward folds. Otherwise nothing is deployed. Thresholds live in `configs/config.yaml`.
+XGBoost is eligible only if it beats persistence RMSE by ≥ 5 %, wins ≥ 60 % of the
+walk-forward folds, and the lower bound of the 90 % block-bootstrap skill interval is above
+zero. Thresholds live in `configs/config.yaml`.
+
+CI trains into `models/candidate/` with `aeroai train --candidate-only`; it never writes the
+active champion during evaluation. `scripts/promote_candidate.py` checks the statistical
+report, rejects forced promotions, verifies the candidate SHA256 against its metadata, and
+atomically replaces the restored champion only after every check passes. If the gate fails or
+the candidate is missing, the prior champion is retained. The original `champion-v1` GitHub
+Release remains an immutable recovery point; approved promotions update the separate
+`champion-current` release. CI artifacts carry data and models only between jobs in one run.
+
+## CI stages
+GitHub Actions presents separate jobs for code quality, security, CPCB raw data, ingest and
+validation, daily AQI construction, walk-forward model comparison, champion promotion,
+forecast API verification, final summary, and Docker verification. The API smoke test uses a
+temporary CI-only stale-data allowance so a fixed historical CPCB snapshot can exercise real
+model inference; production freshness enforcement remains unchanged.
 
 ## Monitoring
 Prometheus scrapes `/metrics` (request count/latency, last forecast, data age, share of drifted
