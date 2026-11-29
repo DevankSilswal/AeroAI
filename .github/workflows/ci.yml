@@ -41,7 +41,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Filesystem + IaC scan (trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scanners: vuln,secret,misconfig
@@ -102,7 +102,7 @@ jobs:
           curl -sf localhost:8000/health
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/forecast)" = "401"
       - name: Image scan (trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: aeroai:ci
           severity: CRITICAL,HIGH
