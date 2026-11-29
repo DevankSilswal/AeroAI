@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 import pandas as pd
 
@@ -112,13 +113,22 @@ def cmd_train(cfg, args=None):
     if cfg["mlflow"]["enabled"]:
         T.log_mlflow(cfg, report)
     forced = bool(getattr(args, "force_promote", False))
+    candidate_only = bool(getattr(args, "candidate_only", False))
+    model_dir = resolve(cfg, "model_dir")
+
+    if candidate_only:
+        import shutil
+        model_dir = Path("models/candidate")
+        shutil.rmtree(model_dir, ignore_errors=True)
+
     if report["gate"]["promote"] or forced:
         if forced and not report["gate"]["promote"]:
             report["gate"]["forced"] = True
             print("WARNING: --force-promote used although the gate failed (CI smoke test only).")
-        p = T.fit_and_save_champion(X, y, cfg, report, resolve(cfg, "model_dir"),
-                                    str(X.index.max().date()))
-        print("PROMOTED ->", p)
+        p = T.fit_and_save_champion(
+            X, y, cfg, report, model_dir, str(X.index.max().date())
+        )
+        print("CANDIDATE READY ->" if candidate_only else "PROMOTED ->", p)
     else:
         print("NOT promoted: needs skill >= min_skill, enough folds won, and a 90% CI above 0.")
 
@@ -147,6 +157,8 @@ def main(argv=None):
     ap.add_argument("--force-promote", action="store_true",
                     help="train only: save the model even if the gate fails. For CI smoke tests "
                          "on synthetic data; the model is marked unproven in its metadata.")
+    ap.add_argument("--candidate-only", action="store_true",
+                    help="train: save a passing model under models/candidate, never champion.")
     args = ap.parse_args(argv)
     COMMANDS[args.command](load_config(args.config), args)
 
