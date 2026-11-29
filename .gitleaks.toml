@@ -1,0 +1,11 @@
+title = "AeroAI gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "generated/third-party paths and known false positives"
+paths = [
+  '''(^|/)(\.venv|venv|data|reports|models|mlruns)/''',
+  '''\.map$''',
+]
