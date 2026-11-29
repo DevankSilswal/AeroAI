@@ -12,4 +12,4 @@ models/champion/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
-venv/
+reports/

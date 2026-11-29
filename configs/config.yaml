@@ -6,6 +6,7 @@ station:
 paths:
   raw_cpcb_dir: data/raw/cpcb
   weather_raw: data/raw/weather_hourly.parquet
+  forecast_raw: data/raw/forecast_prev1.parquet
   hourly: data/processed/hourly.parquet
   daily: data/processed/daily.parquet
   model_dir: models/champion
@@ -37,6 +38,10 @@ training:
   device: cpu              # "cuda" on a GPU machine
   seed: 42
   subindex_experiment: true   # also evaluate per-pollutant sub-index forecasting (max of them)
+
+forecast_weather:
+  enabled: false           # tomorrow's weather forecast as features (see README, Open-Meteo)
+  start: "2024-01-01"      # Previous Runs API (true day-ahead forecasts) starts in 2024-01
 
 mlflow:
   enabled: false

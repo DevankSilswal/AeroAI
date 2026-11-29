@@ -3,17 +3,22 @@
 For pipeline smoke tests only. Numbers produced from this data are NOT results and must never
 be reported. Replace with real CPCB exports in data/raw/cpcb/.
 """
-import sys
+import argparse
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "data/raw/cpcb")
+ap = argparse.ArgumentParser()
+ap.add_argument("out_dir", nargs="?", default="data/raw/cpcb")
+ap.add_argument("--end", default="2025-12-31", help="last day (YYYY-MM-DD); 5 years are generated")
+args = ap.parse_args()
+out_dir = Path(args.out_dir)
 out_dir.mkdir(parents=True, exist_ok=True)
 
 rng = np.random.default_rng(0)
-idx = pd.date_range("2021-01-01", "2025-12-31 23:00", freq="h")
+end = pd.Timestamp(args.end).normalize() + pd.Timedelta(hours=23)
+idx = pd.date_range(end - pd.DateOffset(years=5) + pd.Timedelta(hours=1), end, freq="h")
 n = len(idx)
 doy = np.asarray(idx.day_of_year)
 
@@ -25,7 +30,8 @@ for i in range(1, n):
     ar[i] = 0.985 * ar[i - 1] + rng.normal(0, 0.06)
 daily_cycle = 1 + 0.15 * np.sin(2 * np.pi * np.asarray(idx.hour) / 24)
 pm25 = np.asarray(np.clip(season * np.exp(ar) * daily_cycle, 5, 900))
-for d in ["2021-11-04", "2022-10-24", "2023-11-12", "2024-11-01", "2025-10-20"]:
+for d in ["2021-11-04", "2022-10-24", "2023-11-12", "2024-11-01", "2025-10-20",
+          "2026-11-08"]:
     m = (idx >= pd.Timestamp(d)) & (idx < pd.Timestamp(d) + pd.Timedelta(days=2))
     pm25[m] *= 2.2
 

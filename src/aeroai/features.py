@@ -22,10 +22,12 @@ WEATHER_AGG = {
 }
 
 
-def daily_weather(weather_hourly: pd.DataFrame) -> pd.DataFrame:
+def daily_weather(weather_hourly: pd.DataFrame, prefix: str = "wx_") -> pd.DataFrame:
+    """Daily aggregates of hourly weather. prefix 'wx_' = observed/reanalysis (day t),
+    'fc_' = day-ahead forecast (indexed by the day it is a forecast FOR)."""
     cols = {c: a for c, a in WEATHER_AGG.items() if c in weather_hourly}
     out = weather_hourly.resample("D").agg(cols)
-    out.columns = [f"wx_{c}" for c in out.columns]
+    out.columns = [f"{prefix}{c}" for c in out.columns]
     return out
 
 
@@ -55,6 +57,7 @@ def build_features(
     roll_windows: list[int],
     diwali_dates: list[str],
     weather_daily: pd.DataFrame | None = None,
+    forecast_daily: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) indexed by day t. y is AQI(t+1) and NaN for the latest day."""
     d = daily.copy()
@@ -82,6 +85,15 @@ def build_features(
         X[c] = d[c]
 
     target_dates = d.index + pd.Timedelta(days=1)
+    if forecast_daily is not None:
+        # row t receives the day-ahead forecast for day t+1 (known at the end of day t)
+        fc = forecast_daily.reindex(target_dates)
+        fc.index = d.index
+        for c in fc.columns:
+            X[c] = fc[c]
+        if "fc_precipitation" in X:
+            wet = (X["fc_precipitation"] > 1.0).astype(float)
+            X["fc_rain_day"] = wet.where(X["fc_precipitation"].notna())
     doy = target_dates.day_of_year.to_numpy()
     X["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     X["doy_cos"] = np.cos(2 * np.pi * doy / 365.25)

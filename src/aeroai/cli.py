@@ -13,7 +13,7 @@ from aeroai.features import build_features, daily_weather
 from aeroai.validate import validate_hourly
 
 
-def cmd_ingest(cfg):
+def cmd_ingest(cfg, args=None):
     from aeroai.ingest.cpcb import load_cpcb_dir
 
     hourly = load_cpcb_dir(resolve(cfg, "raw_cpcb_dir"), cfg["ingest"]["min_fraction"])
@@ -32,7 +32,7 @@ def cmd_ingest(cfg):
                                              "solar_peak_hour", "warnings")}, indent=2))
 
 
-def cmd_weather(cfg):
+def cmd_weather(cfg, args=None):
     from aeroai.ingest.weather import fetch_weather
 
     hourly = pd.read_parquet(resolve(cfg, "hourly"))
@@ -42,9 +42,19 @@ def cmd_weather(cfg):
     out.parent.mkdir(parents=True, exist_ok=True)
     wx.to_parquet(out)
     print(f"weather rows: {len(wx)}")
+    if cfg.get("forecast_weather", {}).get("enabled"):
+        from aeroai.ingest.weather import fetch_previous_day1
+
+        start = max(hourly.index.min().normalize(), pd.Timestamp(cfg["forecast_weather"]["start"]))
+        end = hourly.index.max().normalize() + pd.Timedelta(days=1)
+        fc = fetch_previous_day1(cfg["station"]["lat"], cfg["station"]["lon"],
+                                 str(start.date()), str(end.date()))
+        out = resolve(cfg, "forecast_raw")
+        fc.to_parquet(out)
+        print(f"day-ahead forecast rows: {len(fc)} ({fc.index.min()} -> {fc.index.max()})")
 
 
-def cmd_build(cfg):
+def cmd_build(cfg, args=None):
     q = cfg["quality"]
     hourly = pd.read_parquet(resolve(cfg, "hourly"))
     daily = daily_aqi(hourly, q["min_hours_24h"], q["min_hours_8h"], q["min_pollutants"])
@@ -56,11 +66,15 @@ def _load_xy(cfg):
     daily = pd.read_parquet(resolve(cfg, "daily"))
     wx_path = resolve(cfg, "weather_raw")
     wx = daily_weather(pd.read_parquet(wx_path)) if wx_path.exists() else None
+    fc = None
+    fc_path = resolve(cfg, "forecast_raw")
+    if cfg.get("forecast_weather", {}).get("enabled") and fc_path.exists():
+        fc = daily_weather(pd.read_parquet(fc_path), prefix="fc_")
     f = cfg["features"]
-    return build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx)
+    return build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx, fc)
 
 
-def cmd_train(cfg):
+def cmd_train(cfg, args=None):
     from aeroai import train as T
 
     X, y = _load_xy(cfg)
@@ -79,7 +93,11 @@ def cmd_train(cfg):
     print("gate:", report["gate"])
     if cfg["mlflow"]["enabled"]:
         T.log_mlflow(cfg, report)
-    if report["gate"]["promote"]:
+    forced = bool(getattr(args, "force_promote", False))
+    if report["gate"]["promote"] or forced:
+        if forced and not report["gate"]["promote"]:
+            report["gate"]["forced"] = True
+            print("WARNING: --force-promote used although the gate failed (CI smoke test only).")
         p = T.fit_and_save_champion(X, y, cfg, report, resolve(cfg, "model_dir"),
                                     str(X.index.max().date()))
         print("PROMOTED ->", p)
@@ -87,7 +105,7 @@ def cmd_train(cfg):
         print("NOT promoted: needs skill >= min_skill, enough folds won, and a 90% CI above 0.")
 
 
-def cmd_drift(cfg):
+def cmd_drift(cfg, args=None):
     from aeroai.monitoring.drift import drift_report
 
     X, _ = _load_xy(cfg)
@@ -108,8 +126,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="aeroai")
     ap.add_argument("command", choices=COMMANDS)
     ap.add_argument("--config", default=None)
+    ap.add_argument("--force-promote", action="store_true",
+                    help="train only: save the model even if the gate fails. For CI smoke tests "
+                         "on synthetic data; the model is marked unproven in its metadata.")
     args = ap.parse_args(argv)
-    COMMANDS[args.command](load_config(args.config))
+    COMMANDS[args.command](load_config(args.config), args)
 
 
 if __name__ == "__main__":

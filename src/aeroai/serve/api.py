@@ -8,6 +8,7 @@ import time
 from datetime import timedelta
 
 import pandas as pd
+import requests
 from fastapi import Depends, FastAPI, Header, HTTPException
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from xgboost import XGBRegressor
@@ -15,6 +16,7 @@ from xgboost import XGBRegressor
 from aeroai.aqi import aqi_category
 from aeroai.config import load_config, resolve
 from aeroai.features import build_features, daily_weather
+from aeroai.ingest.weather import fetch_tomorrow_forecast
 
 REQS = Counter("aeroai_requests_total", "HTTP requests", ["endpoint", "status"])
 LAT = Histogram("aeroai_request_seconds", "Request latency", ["endpoint"])
@@ -22,6 +24,8 @@ LAST_AQI = Gauge("aeroai_last_forecast_aqi", "Most recent next-day AQI forecast"
 DATA_AGE = Gauge("aeroai_data_age_days", "Age of the newest daily observation")
 DRIFT_SHARE = Gauge("aeroai_drift_share_flagged",
                     "Share of features beyond their noise threshold (latest drift report)")
+
+FC_FAIL = Counter("aeroai_forecast_weather_failures_total", "Live weather-forecast fetch failures")
 
 app = FastAPI(title="AeroAI", version="2.0.0")
 app.mount("/metrics", make_asgi_app())
@@ -64,7 +68,17 @@ def forecast():
     wx_path = resolve(cfg, "weather_raw")
     wx = daily_weather(pd.read_parquet(wx_path)) if wx_path.exists() else None
     f = cfg["features"]
-    X, _ = build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx)
+    fc, fc_status = None, "off"
+    if cfg.get("forecast_weather", {}).get("enabled"):
+        try:
+            fc = daily_weather(
+                fetch_tomorrow_forecast(cfg["station"]["lat"], cfg["station"]["lon"]), prefix="fc_"
+            )
+            fc_status = "live"
+        except requests.RequestException:
+            FC_FAIL.inc()
+            fc_status = "unavailable"  # the model tolerates missing features (trees handle NaN)
+    X, _ = build_features(daily, f["lags"], f["roll_windows"], f["diwali_dates"], wx, fc)
 
     last_day = X.index.max()
     age = (pd.Timestamp.now().normalize() - last_day).days
@@ -73,7 +87,7 @@ def forecast():
         REQS.labels("forecast", "503").inc()
         raise HTTPException(503, f"latest data is {age} days old; forecast blocked")
 
-    row = X.loc[[last_day], meta["features"]]
+    row = X.reindex(columns=meta["features"]).loc[[last_day]]
     pred = float(model.predict(row)[0])
     LAST_AQI.set(pred)
 
@@ -91,5 +105,7 @@ def forecast():
         "category": str(aqi_category(pd.Series([pred])).iloc[0]),
         "based_on_data_through": str(last_day.date()),
         "model_trained_at": meta["trained_at"],
+        "weather_forecast": fc_status,
+        "model_unproven": bool(meta.get("gate", {}).get("forced", False)),
         "note": "Model estimate of CPCB-method daily AQI, not an official CPCB forecast.",
     }

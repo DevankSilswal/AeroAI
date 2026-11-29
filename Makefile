@@ -1,4 +1,4 @@
-.PHONY: install lint test security data train serve up down all
+.PHONY: install lint test security scan data train serve up down pipeline mlflow-train all
 PY ?= python
 
 install:
@@ -10,9 +10,17 @@ lint:
 test:
 	pytest -q
 
-security:
-	bandit -q -r src -ll
+security:        ## quick: bandit + pip-audit only
+	bandit -q -r src scripts -ll
 	pip-audit --skip-editable
+
+scan:            ## full: bandit, pip-audit, gitleaks, trivy (reports in reports/security/)
+	./scripts/security_scan.sh
+
+pipeline: data train   ## ingest -> weather -> build -> train -> drift
+
+mlflow-train:    ## train and log the run to the MLflow container on :5000
+	MLFLOW_TRACKING_URI=http://localhost:5000 $(PY) -m aeroai.cli train
 
 data:            ## real CPCB files must be in data/raw/cpcb first
 	$(PY) -m aeroai.cli ingest
