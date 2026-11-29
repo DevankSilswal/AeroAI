@@ -42,10 +42,11 @@ if t:
 if promotion:
     state = "NEW CANDIDATE PROMOTED" if promotion.get("promoted") else "EXISTING CHAMPION RETAINED"
     print(f"| Champion decision | **{state}** — {promotion.get('reason', 'n/a')} |")
-    print(f"| Champion integrity | {'SHA256 verified' if promotion.get('champion_available') else 'INVALID / MISSING'} |")
+    integrity = "SHA256 verified" if promotion.get("champion_available") else "INVALID / MISSING"
+    print(f"| Champion integrity | {integrity} |")
 
 if d:
-    print(f"| Feature drift | {d.get('share_flagged')} of {d.get('features_scored')} features flagged → "
+    print(f"| Feature drift | {d.get('share_flagged')} of {d.get('features_scored')} "
           f"{'DRIFT' if d.get('drift_detected') else 'within threshold'} |")
 
 if forecast:
