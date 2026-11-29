@@ -88,7 +88,9 @@ def main() -> None:
     parser.add_argument("--candidate-dir", type=Path, default=Path("models/candidate"))
     parser.add_argument("--champion-dir", type=Path, default=Path("models/champion"))
     parser.add_argument("--report", type=Path, default=Path("data/monitoring/training_report.json"))
-    parser.add_argument("--result", type=Path, default=Path("data/monitoring/promotion_result.json"))
+    parser.add_argument(
+        "--result", type=Path, default=Path("data/monitoring/promotion_result.json")
+    )
     args = parser.parse_args()
     promote(args.candidate_dir, args.champion_dir, args.report, args.result)
 
