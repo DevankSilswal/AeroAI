@@ -16,15 +16,20 @@ from aeroai.validate import validate_hourly
 def cmd_ingest(cfg):
     from aeroai.ingest.cpcb import load_cpcb_dir
 
-    hourly = load_cpcb_dir(resolve(cfg, "raw_cpcb_dir"))
+    hourly = load_cpcb_dir(resolve(cfg, "raw_cpcb_dir"), cfg["ingest"]["min_fraction"])
     report = validate_hourly(hourly, cfg["quality"]["max_missing_pct"])
+    age = int((pd.Timestamp.now().normalize() - hourly.index.max().normalize()).days)
+    report["data_age_days"] = age
+    if age > cfg["quality"]["max_stale_days"]:
+        report["warnings"].append(f"newest reading is {age} days old")
     out = resolve(cfg, "hourly")
     out.parent.mkdir(parents=True, exist_ok=True)
     hourly.to_parquet(out)
     mon = resolve(cfg, "monitoring_dir")
     mon.mkdir(parents=True, exist_ok=True)
     (mon / "quality_report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps({k: report[k] for k in ("rows", "start", "end", "warnings")}, indent=2))
+    print(json.dumps({k: report[k] for k in ("rows", "start", "end", "data_age_days",
+                                             "solar_peak_hour", "warnings")}, indent=2))
 
 
 def cmd_weather(cfg):

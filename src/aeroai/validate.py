@@ -13,12 +13,25 @@ PLAUSIBLE = {  # (min, max) physically plausible hourly values; CO in mg/m3
     "NH3": (0, 2400),
     "AT": (-30, 55),
     "RH": (0, 100),
+    "WS": (0, 60),
+    "BP": (400, 1100),  # mmHg or hPa; keep one unit per dataset
+    "SR": (0, 1500),
 }
 KEY_POLLUTANTS = ["PM2.5", "PM10"]
 
 
 class DataQualityError(RuntimeError):
     pass
+
+
+def solar_peak_hour(df: pd.DataFrame) -> int | None:
+    """Hour of day at which mean solar radiation peaks (None if too little SR data)."""
+    if "SR" not in df:
+        return None
+    s = df["SR"].dropna()
+    if len(s) < 1000:
+        return None
+    return int(s.groupby(s.index.hour).mean().idxmax())
 
 
 def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
@@ -60,7 +73,14 @@ def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
     if "CO" in df and df["CO"].quantile(0.99) > 40:
         warnings.append("CO 99th percentile > 40: values may be in ug/m3 instead of mg/m3")
 
+    peak = solar_peak_hour(df)
+    if peak is not None and not 10 <= peak <= 14:
+        errors.append(
+            f"timestamps look shifted: solar radiation peaks at {peak}:00 (expected ~12:00 local)"
+        )
+
     report = {
+        "solar_peak_hour": peak,
         "rows": int(len(df)),
         "start": str(df.index.min()),
         "end": str(df.index.max()),

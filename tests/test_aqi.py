@@ -45,3 +45,11 @@ def test_full_day_gap_does_not_crash(hourly):
     assert np.isnan(d.loc["2024-01-08", "AQI"])
     assert pd.isna(d.loc["2024-01-08", "dominant"])
     assert d.loc["2024-01-07", "AQI"] > 0
+
+
+def test_station_weather_is_passed_through(hourly):
+    h = hourly.copy()
+    h["AT"] = 20.0
+    h["WS"] = 1.5
+    d = daily_aqi(h)
+    assert (d["AT"].dropna() == 20.0).all() and (d["WS"].dropna() == 1.5).all()

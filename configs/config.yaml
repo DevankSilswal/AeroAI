@@ -11,6 +11,9 @@ paths:
   model_dir: models/champion
   monitoring_dir: data/monitoring
 
+ingest:
+  min_fraction: 0.75      # sub-hourly -> hourly needs >= 75% of readings in the hour
+
 quality:
   min_hours_24h: 16        # CPCB: >=16 valid hours for a 24h average
   min_hours_8h: 6          # CPCB: >=6 valid hours for an 8h average

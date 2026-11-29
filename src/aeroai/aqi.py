@@ -26,6 +26,7 @@ CONC_EDGES: dict[str, list[float]] = {
 POLLUTANTS_24H = ["PM2.5", "PM10", "NO2", "SO2", "NH3"]
 POLLUTANTS_8H = ["CO", "Ozone"]
 PM = ["PM2.5", "PM10"]
+MET = ["AT", "RH", "WS", "BP", "SR", "WD_sin", "WD_cos"]
 
 CATEGORY_BINS = [-np.inf, 50, 100, 200, 300, 400, np.inf]
 CATEGORY_LABELS = ["Good", "Satisfactory", "Moderate", "Poor", "Very Poor", "Severe"]
@@ -78,6 +79,10 @@ def daily_aqi(
     dominant = dominant.where(aqi.notna())
 
     out = pd.concat([out, sub], axis=1)
+    for m in MET:  # station weather: daily mean, needs >= 12 valid hours
+        if m in h:
+            g = h[m].resample("D")
+            out[m] = g.mean().where(g.count() >= 12)
     out["AQI"] = aqi
     out["AQI_category"] = aqi_category(aqi)
     out["dominant"] = dominant

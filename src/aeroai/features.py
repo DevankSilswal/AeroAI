@@ -10,7 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-BASE_COLS = ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone"]
+BASE_COLS = ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone",
+             "AT", "RH", "WS", "BP", "SR", "WD_sin", "WD_cos"]
 WEATHER_AGG = {
     "temperature_2m": "mean",
     "relative_humidity_2m": "mean",
