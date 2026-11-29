@@ -33,7 +33,7 @@ run() {  # run <label> <binary> <command...>
 
 run bandit      bandit      bandit -r src scripts -ll
 run pip-audit   pip-audit   pip-audit --skip-editable
-run gitleaks    gitleaks    gitleaks detect --source . --config .gitleaks.toml --no-banner --redact
+run gitleaks    gitleaks    gitleaks detect --source . --no-banner --redact
 run trivy-fs    trivy       trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
                                      --ignore-unfixed --exit-code 1 \
                                      --skip-dirs .venv,venv,data,models,reports,mlruns .
