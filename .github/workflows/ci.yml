@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 3 * * 1"      # weekly security re-scan (new CVEs appear without code changes)
+    - cron: "0 3 * * 1"
 permissions:
   contents: read
 concurrency:
@@ -50,36 +50,40 @@ jobs:
           exit-code: "1"
 
   pipeline:
-    name: 3 · Pipeline run (synthetic data)
+    name: 3 · Pipeline run (real CPCB data)
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: python -m pip install --upgrade pip && pip install -e ".[serve,dev]"
-      - name: Generate synthetic CPCB-style data ending today
-        run: python scripts/make_synthetic.py data/raw/cpcb --end "$(date -u +%F)"
+      - name: Download CPCB raw data (release data-v1)
+        run: |
+          gh release download data-v1 -R "$GITHUB_REPOSITORY" -p "cpcb-site5594-2022-2026.zip" -D /tmp/data
+          mkdir -p data/raw/cpcb && unzip -q /tmp/data/cpcb-site5594-2022-2026.zip -d data/raw/cpcb
+          ls data/raw/cpcb
       - name: Ingest + validate
         run: python -m aeroai.cli ingest
       - name: Build daily AQI
         run: python -m aeroai.cli build
-      - name: Train + evaluate (forced promote; synthetic data cannot pass the gate)
-        run: python -m aeroai.cli train --force-promote
+      - name: Train + evaluate (gate enforced)
+        run: python -m aeroai.cli train
       - name: Drift report
         run: python -m aeroai.cli drift
-      - name: Serve and forecast
+      - name: Serve and check
         env:
           AEROAI_ENV: dev
         run: |
           uvicorn aeroai.serve.api:app --port 8000 &
           for i in $(seq 1 30); do curl -sf localhost:8000/health >/dev/null && break; sleep 1; done
-          curl -sf localhost:8000/forecast | tee forecast.json
-          python -c "import json; j=json.load(open('forecast.json')); assert 'predicted_aqi' in j; assert j['model_unproven'] is True"
+          code=$(curl -s -o forecast.json -w '%{http_code}' localhost:8000/forecast)
+          cat forecast.json; echo
+          if [ -f models/champion/model.json ]; then test "$code" = "200"; else test "$code" = "503"; fi
       - name: Job summary
         if: always()
-        run: |
-          echo "> Synthetic data: this checks that every stage is wired, not model quality." >> "$GITHUB_STEP_SUMMARY"
-          python scripts/ci_summary.py >> "$GITHUB_STEP_SUMMARY"
+        run: python scripts/ci_summary.py >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
