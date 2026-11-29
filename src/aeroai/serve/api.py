@@ -42,11 +42,28 @@ def require_key(x_api_key: str | None = Header(default=None)) -> None:
 
 
 def _load():
+    """Load only a checksum-verified champion model; fail closed on corruption."""
+    import hashlib
+
     cfg = load_config()
     model_dir = resolve(cfg, "model_dir")
-    meta = json.loads((model_dir / "metadata.json").read_text())
+    model_path = model_dir / "model.json"
+    metadata_path = model_dir / "metadata.json"
+    meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+    expected = meta.get("model_sha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ValueError("champion metadata has no valid model_sha256")
+    actual = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    if not hmac.compare_digest(expected.lower(), actual):
+        raise ValueError("champion model SHA256 verification failed")
+    features = meta.get("features")
+    if not isinstance(features, list) or not features or not all(
+        isinstance(name, str) and name for name in features
+    ):
+        raise ValueError("champion metadata has an invalid feature schema")
+
     model = XGBRegressor()
-    model.load_model(model_dir / "model.json")
+    model.load_model(model_path)
     return cfg, meta, model
 
 
@@ -55,14 +72,39 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/ready")
+def ready():
+    """Readiness probe: a verified champion and a readable daily dataset must exist."""
+    try:
+        cfg, meta, _ = _load()
+        daily_path = resolve(cfg, "daily")
+        if not daily_path.is_file():
+            raise FileNotFoundError("daily AQI dataset is missing")
+        daily = pd.read_parquet(daily_path)
+        if daily.empty or "AQI" not in daily.columns:
+            raise ValueError("daily AQI dataset is empty or missing AQI")
+        latest = pd.Timestamp(daily.index.max()).normalize()
+        age = int((pd.Timestamp.now().normalize() - latest).days)
+        if age > cfg["quality"]["max_stale_days"]:
+            raise HTTPException(503, f"latest data is {age} days old")
+        return {
+            "status": "ready",
+            "data_age_days": age,
+            "model_trained_at": meta.get("trained_at"),
+            "model_sha256_verified": True,
+        }
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise HTTPException(503, f"AeroAI is not ready: {exc}") from None
+
+
 @app.get("/forecast", dependencies=[Depends(require_key)])
 def forecast():
     t0 = time.time()
     try:
         cfg, meta, model = _load()
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         REQS.labels("forecast", "503").inc()
-        raise HTTPException(503, "no promoted model available") from None
+        raise HTTPException(503, f"champion unavailable or invalid: {exc}") from None
 
     daily = pd.read_parquet(resolve(cfg, "daily"))
     wx_path = resolve(cfg, "weather_raw")

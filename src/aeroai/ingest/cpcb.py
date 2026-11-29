@@ -147,18 +147,54 @@ def load_cpcb_parquet(path: str | Path, min_fraction: float = 0.75) -> pd.DataFr
 
 
 def load_cpcb_dir(directory: str | Path, min_fraction: float = 0.75) -> pd.DataFrame:
-    """Load and merge every csv/xlsx/parquet in a directory (overlaps: last file wins)."""
+    """Load all supported CPCB files recursively, across every year/month folder.
+
+    This deliberately uses rglob: station exports are often organised as
+    data/raw/cpcb/<year>/<month>/Raw_Data_*site_5594*15M.csv. Files are loaded
+    in deterministic path order. For overlapping timestamps, each column keeps
+    the last non-null reading, so a partial later export cannot erase a valid
+    value from an earlier export.
+    """
     directory = Path(directory)
+    if not directory.exists() or not directory.is_dir():
+        raise FileNotFoundError(f"CPCB data directory does not exist: {directory}")
+
+    supported = {".csv", ".xlsx", ".xls", ".parquet"}
     files = sorted(
-        [*directory.glob("*.csv"), *directory.glob("*.xlsx"), *directory.glob("*.xls"),
-         *directory.glob("*.parquet")]
+        (p for p in directory.rglob("*")
+         if p.is_file() and p.suffix.lower() in supported
+         and not p.name.startswith(".~") and not p.name.startswith(".")),
+        key=lambda p: p.as_posix().lower(),
     )
     if not files:
-        raise FileNotFoundError(f"No csv/xlsx/parquet files in {directory}")
-    frames = [
-        load_cpcb_parquet(f, min_fraction) if f.suffix == ".parquet"
-        else load_cpcb_file(f, min_fraction)
-        for f in files
-    ]
-    merged = pd.concat(frames)
-    return merged[~merged.index.duplicated(keep="last")].sort_index()
+        raise FileNotFoundError(
+            f"No csv/xlsx/xls/parquet files found recursively under {directory}"
+        )
+
+    frames: list[pd.DataFrame] = []
+    failures: list[str] = []
+    for file in files:
+        try:
+            frame = (load_cpcb_parquet(file, min_fraction)
+                     if file.suffix.lower() == ".parquet"
+                     else load_cpcb_file(file, min_fraction))
+            if not frame.empty:
+                frames.append(frame)
+        except Exception as exc:
+            failures.append(f"{file}: {type(exc).__name__}: {exc}")
+
+    if failures:
+        details = "\n  - ".join(failures)
+        raise ValueError(
+            f"Failed to parse {len(failures)} CPCB file(s); refusing a partial dataset:\n  - "
+            + details
+        )
+    if not frames:
+        raise ValueError(f"No usable CPCB observations found under {directory}")
+
+    combined = pd.concat(frames, axis=0, sort=False).sort_index(kind="stable")
+    # groupby.last() is per-column last-non-null, unlike drop_duplicates(keep='last'),
+    # which can discard earlier pollutant measurements when the final row is sparse.
+    combined = combined.groupby(level=0, sort=True).last()
+    combined.index = pd.DatetimeIndex(combined.index, name="timestamp")
+    return combined.sort_index()
