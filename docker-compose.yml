@@ -3,6 +3,8 @@ services:
     build: .
     environment:
       AEROAI_API_KEY: ${AEROAI_API_KEY:?set AEROAI_API_KEY in .env}
+      AEROAI_PROJECT_ROOT: /app
+      AEROAI_CONFIG: /app/configs/config.yaml
     volumes:
       - ./data:/app/data
       - ./models:/app/models:ro

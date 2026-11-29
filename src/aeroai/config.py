@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("AEROAI_PROJECT_ROOT", Path(__file__).resolve().parents[2])).resolve()
 
 
 def load_config(path: str | os.PathLike | None = None) -> dict:
