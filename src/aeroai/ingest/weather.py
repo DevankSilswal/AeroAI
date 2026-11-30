@@ -1,4 +1,5 @@
 """Historical hourly weather from the Open-Meteo archive API (ERA5-based reanalysis)."""
+
 from __future__ import annotations
 
 import time

@@ -1,4 +1,5 @@
 """Promote a verified candidate, otherwise retain the restored champion."""
+
 from __future__ import annotations
 
 import argparse
@@ -17,8 +18,7 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def promote(candidate_dir: Path, champion_dir: Path, report_path: Path,
-            result_path: Path) -> bool:
+def promote(candidate_dir: Path, champion_dir: Path, report_path: Path, result_path: Path) -> bool:
     report = json.loads(report_path.read_text()) if report_path.exists() else {}
     gate = report.get("gate", {})
     candidate_model = candidate_dir / "model.json"

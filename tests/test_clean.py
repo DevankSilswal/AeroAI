@@ -5,15 +5,21 @@ from aeroai.clean import clean_hourly
 
 
 def _cfg(flatline=None, saturation=None):
-    return {"quality": {"cleaning": {"enabled": True,
-                                     "flatline_columns": flatline or {},
-                                     "saturation_caps": saturation or {}}}}
+    return {
+        "quality": {
+            "cleaning": {
+                "enabled": True,
+                "flatline_columns": flatline or {},
+                "saturation_caps": saturation or {},
+            }
+        }
+    }
 
 
 def test_flatline_run_is_removed():
     idx = pd.date_range("2024-01-01", periods=100, freq="h")
     s = pd.Series(np.random.default_rng(0).normal(900, 2, 100), index=idx)
-    s.iloc[10:40] = 800.0          # 30-hour stuck run
+    s.iloc[10:40] = 800.0  # 30-hour stuck run
     df = pd.DataFrame({"BP": s})
     cleaned, report = clean_hourly(df, _cfg(flatline={"BP": 24}))
     assert cleaned["BP"].iloc[10:40].isna().all()
@@ -25,7 +31,7 @@ def test_flatline_run_is_removed():
 def test_flatline_below_threshold_is_kept():
     idx = pd.date_range("2024-01-01", periods=50, freq="h")
     s = pd.Series(np.random.default_rng(1).normal(900, 2, 50), index=idx)
-    s.iloc[5:15] = 800.0           # only 10 hours, below the 24h threshold
+    s.iloc[5:15] = 800.0  # only 10 hours, below the 24h threshold
     df = pd.DataFrame({"BP": s})
     cleaned, report = clean_hourly(df, _cfg(flatline={"BP": 24}))
     assert not cleaned["BP"].isna().any()
@@ -56,4 +62,4 @@ def test_nan_runs_are_not_counted_as_flatline():
     df = pd.DataFrame({"BP": s})
     cleaned, report = clean_hourly(df, _cfg(flatline={"BP": 24}))
     assert report["flatline"] == {}
-    assert cleaned["BP"].iloc[10:40].isna().all()   # still NaN, just not newly flagged
+    assert cleaned["BP"].iloc[10:40].isna().all()  # still NaN, just not newly flagged

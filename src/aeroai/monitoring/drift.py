@@ -8,6 +8,7 @@ its own history. The noise level is therefore measured from the history itself: 
 the current window exceeds it. Drift is declared when at least half of the features are flagged
 (they are strongly correlated, so a few flags are expected by chance and mean little).
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -34,8 +35,9 @@ def psi(reference: pd.Series, current: pd.Series, bins: int = 10) -> float:
     return _psi_arrays(reference.to_numpy(dtype=float), current.to_numpy(dtype=float), bins)
 
 
-def noise_threshold(ref: np.ndarray, window: int, n_draws: int = 200, q: float = 0.95,
-                    seed: int = 0) -> float:
+def noise_threshold(
+    ref: np.ndarray, window: int, n_draws: int = 200, q: float = 0.95, seed: int = 0
+) -> float:
     """q-quantile of PSI between random `window`-row blocks of `ref` and the rest of `ref`."""
     n = len(ref)
     if n < window * 3:
@@ -49,8 +51,13 @@ def noise_threshold(ref: np.ndarray, window: int, n_draws: int = 200, q: float =
     return float(np.nanquantile(vals, q)) if not np.all(np.isnan(vals)) else float("nan")
 
 
-def drift_report(X: pd.DataFrame, recent_days: int = 60, season_halfwidth: int = 45,
-                 share_threshold: float = 0.5, seed: int = 0) -> dict:
+def drift_report(
+    X: pd.DataFrame,
+    recent_days: int = 60,
+    season_halfwidth: int = 45,
+    share_threshold: float = 0.5,
+    seed: int = 0,
+) -> dict:
     """Compare the last `recent_days` against the same time of year in earlier years.
 
     With less than a year of history it falls back to all earlier data, which mixes seasons,
@@ -78,13 +85,15 @@ def drift_report(X: pd.DataFrame, recent_days: int = 60, season_halfwidth: int =
             scores[c], thresholds[c] = p, t
 
     ratios = {c: scores[c] / thresholds[c] for c in scores if thresholds[c] > 0}
-    flagged = sorted([c for c in scores if scores[c] > thresholds[c]],
-                     key=lambda c: -ratios.get(c, 0))
+    flagged = sorted(
+        [c for c in scores if scores[c] > thresholds[c]], key=lambda c: -ratios.get(c, 0)
+    )
     share = len(flagged) / len(scores) if scores else float("nan")
     return {
         "window_days": recent_days,
-        "reference": ("same-season earlier years" if use_seasonal
-                      else "all earlier data (mixed seasons)"),
+        "reference": (
+            "same-season earlier years" if use_seasonal else "all earlier data (mixed seasons)"
+        ),
         "reference_rows": int(len(ref)),
         "features_scored": len(scores),
         "psi": {c: round(v, 4) for c, v in scores.items()},

@@ -6,6 +6,7 @@ Models compared on identical expanding-window folds:
   ridge        : linear benchmark
   xgboost      : the only promotable model (saved as native JSON, never pickle)
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,9 +23,20 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
-SEASONS = {12: "winter", 1: "winter", 2: "winter", 3: "pre-monsoon", 4: "pre-monsoon",
-           5: "pre-monsoon", 6: "monsoon", 7: "monsoon", 8: "monsoon", 9: "monsoon",
-           10: "post-monsoon", 11: "post-monsoon"}
+SEASONS = {
+    12: "winter",
+    1: "winter",
+    2: "winter",
+    3: "pre-monsoon",
+    4: "pre-monsoon",
+    5: "pre-monsoon",
+    6: "monsoon",
+    7: "monsoon",
+    8: "monsoon",
+    9: "monsoon",
+    10: "post-monsoon",
+    11: "post-monsoon",
+}
 
 
 def rmse(y, p) -> float:
@@ -47,8 +59,9 @@ def make_folds(dates: pd.DatetimeIndex, n_splits: int, test_days: int, min_train
     return folds
 
 
-def skill_ci(y, p_model, p_base, block: int = 7, n_boot: int = 2000, seed: int = 42,
-             alpha: float = 0.10) -> tuple[float, float]:
+def skill_ci(
+    y, p_model, p_base, block: int = 7, n_boot: int = 2000, seed: int = 42, alpha: float = 0.10
+) -> tuple[float, float]:
     """Moving-block bootstrap CI of skill = 1 - RMSE(model)/RMSE(baseline) over test days.
 
     Daily errors are autocorrelated, so whole `block`-day chunks are resampled together.
@@ -68,10 +81,17 @@ def skill_ci(y, p_model, p_base, block: int = 7, n_boot: int = 2000, seed: int =
 
 def _xgb(cfg: dict) -> XGBRegressor:
     return XGBRegressor(
-        n_estimators=400, max_depth=4, learning_rate=0.03, subsample=0.8,
-        colsample_bytree=0.8, min_child_weight=3, reg_lambda=2.0,
-        tree_method="hist", device=cfg["training"].get("device", "cpu"),
-        random_state=cfg["training"]["seed"], n_jobs=-1,
+        n_estimators=400,
+        max_depth=4,
+        learning_rate=0.03,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        min_child_weight=3,
+        reg_lambda=2.0,
+        tree_method="hist",
+        device=cfg["training"].get("device", "cpu"),
+        random_state=cfg["training"]["seed"],
+        n_jobs=-1,
     )
 
 
@@ -105,8 +125,9 @@ def _subindex_predict(Xtr, Xte, sub_tr: pd.DataFrame, cfg: dict) -> np.ndarray:
     return np.max(preds, axis=0)
 
 
-def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict,
-             sub_targets: pd.DataFrame | None = None) -> dict:
+def evaluate(
+    X: pd.DataFrame, y: pd.Series, cfg: dict, sub_targets: pd.DataFrame | None = None
+) -> dict:
     """Walk-forward comparison. `sub_targets` (next-day sub-indices, aligned to X) adds the
     experimental 'xgb_subindex' model; the promotion gate still judges plain 'xgboost'."""
     t = cfg["training"]
@@ -150,7 +171,8 @@ def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict,
             "fold_rmse": [round(v, 3) for v in fold_rmse[n]],
             "by_season_rmse": {
                 s: rmse(y_cat[ok & (seasons == s)], p[ok & (seasons == s)])
-                for s in sorted(set(seasons)) if (ok & (seasons == s)).sum() > 5
+                for s in sorted(set(seasons))
+                if (ok & (seasons == s)).sum() > 5
             },
         }
     base = results["persistence"]["rmse"]
@@ -164,8 +186,9 @@ def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict,
         "folds_won_pct": float(wins),
         "min_folds_won_pct": t["min_folds_won_pct"],
     }
-    ci_lo, ci_hi = skill_ci(y_cat, np.concatenate(oof["xgboost"]),
-                            np.concatenate(oof["persistence"]), seed=t["seed"])
+    ci_lo, ci_hi = skill_ci(
+        y_cat, np.concatenate(oof["xgboost"]), np.concatenate(oof["persistence"]), seed=t["seed"]
+    )
     gate["skill_ci90"] = [round(ci_lo, 4), round(ci_hi, 4)]
     gate["promote"] = bool(
         gate["skill"] >= t["min_skill"]
@@ -175,8 +198,9 @@ def evaluate(X: pd.DataFrame, y: pd.Series, cfg: dict,
     return {"n_folds": len(folds), "n_rows": int(len(X)), "results": results, "gate": gate}
 
 
-def fit_and_save_champion(X: pd.DataFrame, y: pd.Series, cfg: dict, report: dict,
-                          model_dir: Path, data_end: str) -> Path:
+def fit_and_save_champion(
+    X: pd.DataFrame, y: pd.Series, cfg: dict, report: dict, model_dir: Path, data_end: str
+) -> Path:
     lab = y.notna() & X["AQI"].notna()
     model = _xgb(cfg)
     model.fit(X[lab], y[lab])
@@ -206,6 +230,11 @@ def log_mlflow(cfg: dict, report: dict) -> None:
     with mlflow.start_run(run_name="walk-forward"):
         mlflow.log_params({"n_folds": report["n_folds"], "rows": report["n_rows"]})
         for n, r in report["results"].items():
-            mlflow.log_metrics({f"{n}_rmse": r["rmse"], f"{n}_mae": r["mae"],
-                                f"{n}_skill": r["skill_vs_persistence"]})
+            mlflow.log_metrics(
+                {
+                    f"{n}_rmse": r["rmse"],
+                    f"{n}_mae": r["mae"],
+                    f"{n}_skill": r["skill_vs_persistence"],
+                }
+            )
         mlflow.log_dict(report, "report.json")

@@ -5,13 +5,27 @@ Every feature therefore uses information from day <= t only (rolling windows are
 lags are positive). Calendar/event features describe the *target* day t+1, which is known in
 advance. The target is AQI(t+1).
 """
+
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-BASE_COLS = ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone",
-             "AT", "RH", "WS", "BP", "SR", "WD_sin", "WD_cos"]
+BASE_COLS = [
+    "PM2.5",
+    "PM10",
+    "NO2",
+    "SO2",
+    "CO",
+    "Ozone",
+    "AT",
+    "RH",
+    "WS",
+    "BP",
+    "SR",
+    "WD_sin",
+    "WD_cos",
+]
 WEATHER_AGG = {
     "temperature_2m": "mean",
     "relative_humidity_2m": "mean",

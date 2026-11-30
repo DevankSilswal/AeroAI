@@ -7,6 +7,7 @@ ODbL licence - keep attribution when sharing derived data.
 
     python scripts/fetch_cpcb_station.py --station site_5594 --years 2022 2023 2024 2025
 """
+
 import argparse
 import tempfile
 from pathlib import Path
@@ -15,10 +16,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import requests
 
-URL = (
-    "https://github.com/Vonter/india-cpcb-aqi/releases/download/{y}/"
-    "cpcb-air-quality-{y}.parquet"
-)
+URL = "https://github.com/Vonter/india-cpcb-aqi/releases/download/{y}/cpcb-air-quality-{y}.parquet"
 ID_COLS = ["Station ID", "State", "City", "Station Name"]
 
 
@@ -51,10 +49,16 @@ def main() -> None:
     df = pd.concat(frames, ignore_index=True)
     if df.empty:
         raise SystemExit(f"No rows for station {a.station}")
-    keep = ID_COLS + ["Timestamp"] + [
-        c for c in df.columns
-        if c not in ID_COLS + ["Timestamp"] and pd.to_numeric(df[c], errors="coerce").notna().any()
-    ]
+    keep = (
+        ID_COLS
+        + ["Timestamp"]
+        + [
+            c
+            for c in df.columns
+            if c not in ID_COLS + ["Timestamp"]
+            and pd.to_numeric(df[c], errors="coerce").notna().any()
+        ]
+    )
     df = df[keep].sort_values("Timestamp").drop_duplicates("Timestamp")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,5 @@
 """Audit all Raw_Data_*site_5594*15M.csv exports recursively, across all years."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,7 +16,8 @@ def main() -> int:
     args = parser.parse_args()
     root = Path(args.directory)
     files = sorted(
-        p for p in root.rglob("*")
+        p
+        for p in root.rglob("*")
         if p.is_file()
         and p.name.lower().startswith("raw_data_")
         and "site_5594" in p.name.lower()
@@ -38,10 +40,15 @@ def main() -> int:
     for path in files:
         raw = _read_raw(path)
         header_row = next(
-            (i for i in range(min(len(raw), 40))
-             if any(re.sub(r"[^a-z0-9]", "", str(v).lower()) in
-                        {"fromdate", "timestamp", "datetime", "date", "fromdatetime", "from"}
-                        for v in raw.iloc[i].tolist())),
+            (
+                i
+                for i in range(min(len(raw), 40))
+                if any(
+                    re.sub(r"[^a-z0-9]", "", str(v).lower())
+                    in {"fromdate", "timestamp", "datetime", "date", "fromdatetime", "from"}
+                    for v in raw.iloc[i].tolist()
+                )
+            ),
             None,
         )
         if header_row is None:
@@ -53,13 +60,12 @@ def main() -> int:
             years.add(int(match.group(1)))
         total_raw += raw_rows
         total_hourly += len(hourly)
-        print(
-            f"{path} | {raw_rows} | {len(hourly)} | "
-            f"{hourly.index.min()} | {hourly.index.max()}"
-        )
+        print(f"{path} | {raw_rows} | {len(hourly)} | {hourly.index.min()} | {hourly.index.max()}")
 
     print("-" * 110)
-    print(f"FILES={len(files)} YEARS={sorted(years)} RAW_ROWS={total_raw} HOURLY_ROWS={total_hourly}")
+    print(
+        f"FILES={len(files)} YEARS={sorted(years)} RAW_ROWS={total_raw} HOURLY_ROWS={total_hourly}"
+    )
     if total_hourly == 0:
         raise SystemExit("No usable hourly observations were produced")
     return 0

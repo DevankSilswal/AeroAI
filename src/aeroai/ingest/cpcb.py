@@ -13,6 +13,7 @@ column names. Sub-hourly data is averaged to hourly only when >= `min_fraction` 
 readings in that hour are present (CPCB-style 75 % rule). Wind direction is averaged as a
 vector (WD_sin / WD_cos), never as a raw angle.
 """
+
 from __future__ import annotations
 
 import csv
@@ -161,9 +162,14 @@ def load_cpcb_dir(directory: str | Path, min_fraction: float = 0.75) -> pd.DataF
 
     supported = {".csv", ".xlsx", ".xls", ".parquet"}
     files = sorted(
-        (p for p in directory.rglob("*")
-         if p.is_file() and p.suffix.lower() in supported
-         and not p.name.startswith(".~") and not p.name.startswith(".")),
+        (
+            p
+            for p in directory.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in supported
+            and not p.name.startswith(".~")
+            and not p.name.startswith(".")
+        ),
         key=lambda p: p.as_posix().lower(),
     )
     if not files:
@@ -175,9 +181,11 @@ def load_cpcb_dir(directory: str | Path, min_fraction: float = 0.75) -> pd.DataF
     failures: list[str] = []
     for file in files:
         try:
-            frame = (load_cpcb_parquet(file, min_fraction)
-                     if file.suffix.lower() == ".parquet"
-                     else load_cpcb_file(file, min_fraction))
+            frame = (
+                load_cpcb_parquet(file, min_fraction)
+                if file.suffix.lower() == ".parquet"
+                else load_cpcb_file(file, min_fraction)
+            )
             if not frame.empty:
                 frames.append(frame)
         except Exception as exc:

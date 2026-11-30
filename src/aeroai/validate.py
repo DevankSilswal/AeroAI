@@ -1,4 +1,5 @@
 """Data quality gates for the hourly dataset. Hard errors stop the pipeline."""
+
 from __future__ import annotations
 
 import pandas as pd

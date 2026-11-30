@@ -9,7 +9,7 @@ python -m pip install -e ".[serve,dev]"
 ruff check src tests scripts
 bandit -r src scripts -ll
 pip-audit --skip-editable
-pytest -q
+python -m pytest -q
 
 printf '\n========== 2/8 CPCB SOURCE COVERAGE AUDIT ==========\n'
 python scripts/audit_cpcb_coverage.py data/raw/cpcb --allow-missing
@@ -65,7 +65,7 @@ print("Champion SHA256 verified:", actual)
 PY
 
 printf '\n========== 8/8 API TESTS + DOCKER BUILD ==========\n'
-AEROAI_ENV=dev pytest -q tests/test_api.py
+AEROAI_ENV=dev python -m pytest -q tests/test_api.py
 # Docker image build is deterministic; runtime health/auth checks are also in .github/workflows/ci.yml.
 docker build -t aeroai:local .
 

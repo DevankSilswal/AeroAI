@@ -42,6 +42,7 @@ def test_load_rejects_champion_checksum_mismatch(tmp_path, monkeypatch):
     from pathlib import Path
 
     import pytest
+
     import aeroai.serve.api as api
 
     model_dir = tmp_path / "champion"

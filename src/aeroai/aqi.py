@@ -6,6 +6,7 @@ Daily AQI rules implemented:
   * 8h pollutants (CO, Ozone): max rolling 8h mean of the day, needs >= min_hours_8h valid hours.
   * AQI = max sub-index; needs >= min_pollutants sub-indices and at least one of PM2.5/PM10.
 """
+
 from __future__ import annotations
 
 import numpy as np

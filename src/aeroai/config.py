@@ -1,4 +1,5 @@
 """Config loading. Paths in config are relative to the project root."""
+
 from __future__ import annotations
 
 import os

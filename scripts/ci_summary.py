@@ -1,4 +1,5 @@
 """Publish a consolidated Markdown summary for the staged CI pipeline."""
+
 import json
 from pathlib import Path
 
@@ -27,17 +28,23 @@ if q:
     peak = f"{peak}:00" if peak is not None else "n/a"
     start = str(q.get("start", "?"))[:10]
     end = str(q.get("end", "?"))[:10]
-    print(f"| CPCB ingest + validation | {q.get('rows', '?')} hourly rows, "
-          f"{start} → {end}, age {q.get('data_age_days', '?')} d, solar peak {peak} |")
+    print(
+        f"| CPCB ingest + validation | {q.get('rows', '?')} hourly rows, "
+        f"{start} → {end}, age {q.get('data_age_days', '?')} d, solar peak {peak} |"
+    )
 
 if t:
     gate = t["gate"]
     verdict = "PASS" if gate.get("promote") else "REJECTED"
     ci = gate.get("skill_ci90", "n/a")
-    print(f"| Walk-forward comparison | {t.get('n_folds', '?')} folds, "
-          f"{t.get('n_rows', '?')} labelled days |")
-    print(f"| Statistical gate | {verdict}: skill {gate.get('skill', 0):+.1%}, "
-          f"90% CI {ci}, folds won {gate.get('folds_won_pct', 0):.0%} |")
+    print(
+        f"| Walk-forward comparison | {t.get('n_folds', '?')} folds, "
+        f"{t.get('n_rows', '?')} labelled days |"
+    )
+    print(
+        f"| Statistical gate | {verdict}: skill {gate.get('skill', 0):+.1%}, "
+        f"90% CI {ci}, folds won {gate.get('folds_won_pct', 0):.0%} |"
+    )
 
 if promotion:
     state = "NEW CANDIDATE PROMOTED" if promotion.get("promoted") else "EXISTING CHAMPION RETAINED"
@@ -46,17 +53,23 @@ if promotion:
     print(f"| Champion integrity | {integrity} |")
 
 if d:
-    print(f"| Feature drift | {d.get('share_flagged')} of {d.get('features_scored')} "
-          f"{'DRIFT' if d.get('drift_detected') else 'within threshold'} |")
+    print(
+        f"| Feature drift | {d.get('share_flagged')} of {d.get('features_scored')} "
+        f"{'DRIFT' if d.get('drift_detected') else 'within threshold'} |"
+    )
 
 if forecast:
-    print(f"| Forecast API | AQI {forecast.get('predicted_aqi', 'n/a')} for "
-          f"{forecast.get('forecast_for', 'n/a')} ({forecast.get('category', 'n/a')}) |")
+    print(
+        f"| Forecast API | AQI {forecast.get('predicted_aqi', 'n/a')} for "
+        f"{forecast.get('forecast_for', 'n/a')} ({forecast.get('category', 'n/a')}) |"
+    )
 
 if t:
     print()
     print("| Model | RMSE | MAE | Skill vs persistence |")
     print("|---|---:|---:|---:|")
     for name, result in t.get("results", {}).items():
-        print(f"| {name} | {result['rmse']:.2f} | {result['mae']:.2f} | "
-              f"{result['skill_vs_persistence']:+.1%} |")
+        print(
+            f"| {name} | {result['rmse']:.2f} | {result['mae']:.2f} | "
+            f"{result['skill_vs_persistence']:+.1%} |"
+        )

@@ -24,8 +24,9 @@ def test_no_future_leakage(hourly):
     d2.loc["2024-01-12":, ["AQI", "PM2.5", "PM10"]] *= 3
     X2, _ = build_features(d2, [1, 2, 7], [3, 7], ["2024-02-01"])
     t = pd.Timestamp("2024-01-11")
-    pd.testing.assert_series_equal(X.loc[t].drop("AQI_change_1d"),
-                                   X2.loc[t].drop("AQI_change_1d"), check_names=False)
+    pd.testing.assert_series_equal(
+        X.loc[t].drop("AQI_change_1d"), X2.loc[t].drop("AQI_change_1d"), check_names=False
+    )
 
 
 def test_event_features(hourly):

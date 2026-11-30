@@ -13,14 +13,16 @@ from aeroai.ingest.cpcb import (
 
 def _raw_15min(n_readings=192, station="site_1"):
     ts = pd.date_range("2024-01-01 00:00", periods=n_readings, freq="15min", tz="UTC")
-    return ts, pd.DataFrame({
-        "Station ID": station,
-        "Timestamp": ts,
-        "PM2.5 (µg/m³)": 10.0,
-        "PM10 (µg/m³)": 20.0,
-        "NH3 (µg/m³)": np.nan,   # sensor the station does not have
-        "WD (deg)": 350.0,
-    })
+    return ts, pd.DataFrame(
+        {
+            "Station ID": station,
+            "Timestamp": ts,
+            "PM2.5 (µg/m³)": 10.0,
+            "PM10 (µg/m³)": 20.0,
+            "NH3 (µg/m³)": np.nan,  # sensor the station does not have
+            "WD (deg)": 350.0,
+        }
+    )
 
 
 def test_timestamps_keep_wall_clock_time(tmp_path):
@@ -33,17 +35,17 @@ def test_timestamps_keep_wall_clock_time(tmp_path):
     assert h.index.min() == pd.Timestamp("2024-01-01 00:00")
     assert h.loc["2024-01-01 18:00", "PM2.5"] == pytest.approx((10 + 10 + 100 + 100) / 4)
     assert h.loc["2024-01-01 19:00", "PM2.5"] == 100.0
-    assert "NH3" not in h.columns          # all-NaN sensors dropped
+    assert "NH3" not in h.columns  # all-NaN sensors dropped
     assert "WD" not in h.columns and {"WD_sin", "WD_cos"} <= set(h.columns)
 
 
 def test_75_percent_rule():
     idx = pd.date_range("2024-01-01 00:00", periods=8, freq="15min")
     df = pd.DataFrame({"PM2.5": np.arange(8, dtype=float)}, index=idx)
-    df = df.drop(df.index[[3, 4, 5]])      # hour 0 keeps 3/4 readings, hour 1 keeps 2/4
+    df = df.drop(df.index[[3, 4, 5]])  # hour 0 keeps 3/4 readings, hour 1 keeps 2/4
     h = to_hourly(df)
-    assert h.loc["2024-01-01 00:00", "PM2.5"] == pytest.approx(1.0)   # 3 of 4 -> kept
-    assert pd.Timestamp("2024-01-01 01:00") not in h.index            # 2 of 4 -> dropped
+    assert h.loc["2024-01-01 00:00", "PM2.5"] == pytest.approx(1.0)  # 3 of 4 -> kept
+    assert pd.Timestamp("2024-01-01 01:00") not in h.index  # 2 of 4 -> dropped
 
 
 def test_hourly_input_is_untouched():
@@ -57,7 +59,7 @@ def test_wind_direction_is_averaged_as_a_vector():
     raw = pd.DataFrame({"PM2.5": [1, 1, 1, 1], "WD (deg)": [350, 10, 350, 10]})
     h = to_hourly(_canonical_frame(raw, ts))
     angle = np.degrees(np.arctan2(h["WD_sin"].iloc[0], h["WD_cos"].iloc[0]))
-    assert abs(angle) < 1.0                # a naive mean of the angles would give 180
+    assert abs(angle) < 1.0  # a naive mean of the angles would give 180
 
 
 def test_several_stations_rejected(tmp_path):
@@ -80,7 +82,7 @@ def test_csv_with_iso_timestamps_keeps_month_and_day(tmp_path):
         rows.append(f"{t:%Y-%m-%d %H:%M:%S},{10 + i},{20 + i}")
     (tmp_path / "raw.csv").write_text("\n".join(rows), encoding="utf-8")
     h = load_cpcb_file(tmp_path / "raw.csv")
-    assert h.index.min() == pd.Timestamp("2026-03-04 00:00")   # 4 March, not 3 April
+    assert h.index.min() == pd.Timestamp("2026-03-04 00:00")  # 4 March, not 3 April
     assert h.loc["2026-03-04 00:00", "PM2.5"] == pytest.approx(11.5)
 
 

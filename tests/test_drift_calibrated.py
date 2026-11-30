@@ -31,4 +31,4 @@ def test_level_shift_in_every_feature_is_detected():
 
 def test_noise_threshold_exceeds_the_classic_0_25_for_autocorrelated_data():
     x = _frame(seed=1)["f0"].to_numpy()
-    assert noise_threshold(x, window=60) > 0.25   # why a fixed 0.25 gave false alarms
+    assert noise_threshold(x, window=60) > 0.25  # why a fixed 0.25 gave false alarms

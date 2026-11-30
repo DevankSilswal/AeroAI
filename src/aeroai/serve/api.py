@@ -1,4 +1,5 @@
 """FastAPI service: /health, /forecast (API-key protected), /metrics (Prometheus)."""
+
 from __future__ import annotations
 
 import hmac
@@ -22,8 +23,10 @@ REQS = Counter("aeroai_requests_total", "HTTP requests", ["endpoint", "status"])
 LAT = Histogram("aeroai_request_seconds", "Request latency", ["endpoint"])
 LAST_AQI = Gauge("aeroai_last_forecast_aqi", "Most recent next-day AQI forecast")
 DATA_AGE = Gauge("aeroai_data_age_days", "Age of the newest daily observation")
-DRIFT_SHARE = Gauge("aeroai_drift_share_flagged",
-                    "Share of features beyond their noise threshold (latest drift report)")
+DRIFT_SHARE = Gauge(
+    "aeroai_drift_share_flagged",
+    "Share of features beyond their noise threshold (latest drift report)",
+)
 
 FC_FAIL = Counter("aeroai_forecast_weather_failures_total", "Live weather-forecast fetch failures")
 
@@ -57,8 +60,10 @@ def _load():
     if not hmac.compare_digest(expected.lower(), actual):
         raise ValueError("champion model SHA256 verification failed")
     features = meta.get("features")
-    if not isinstance(features, list) or not features or not all(
-        isinstance(name, str) and name for name in features
+    if (
+        not isinstance(features, list)
+        or not features
+        or not all(isinstance(name, str) and name for name in features)
     ):
         raise ValueError("champion metadata has an invalid feature schema")
 

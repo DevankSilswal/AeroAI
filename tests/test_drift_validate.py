@@ -39,7 +39,7 @@ def _hourly_with_sr(peak_hour):
     idx = pd.date_range("2024-01-01", periods=24 * 60, freq="h")
     rng = np.random.default_rng(0)
     sr = 400 * np.exp(-0.5 * ((idx.hour - peak_hour) / 3.0) ** 2) + rng.normal(0, 1, len(idx))
-    sr = np.clip(sr, 0, None)               # radiation cannot be negative
+    sr = np.clip(sr, 0, None)  # radiation cannot be negative
     return pd.DataFrame({"PM2.5": 50.0, "SR": sr}, index=idx)
 
 
@@ -49,4 +49,4 @@ def test_validate_accepts_local_noon_solar_peak():
 
 def test_validate_rejects_shifted_clock():
     with pytest.raises(DataQualityError, match="shifted"):
-        validate_hourly(_hourly_with_sr(7))    # what a 5.5 h mis-conversion would produce
+        validate_hourly(_hourly_with_sr(7))  # what a 5.5 h mis-conversion would produce

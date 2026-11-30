@@ -10,6 +10,7 @@ plausible-range check in validate.py catches because every value is individually
 This is OFF by default (quality.cleaning.enabled: false). Turning it on changes the AQI history
 and therefore the model, so compare gate results with and without it before keeping it on.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -30,18 +31,9 @@ def _flatline_mask(s: pd.Series, min_hours: int) -> pd.Series:
     same_as_prev = np.zeros(len(values), dtype=bool)
 
     if len(values) > 1:
-        consecutive_hour = (
-            s.index.to_series().diff().eq(
-                pd.Timedelta(hours=1)
-            ).to_numpy()[1:]
-        )
+        consecutive_hour = s.index.to_series().diff().eq(pd.Timedelta(hours=1)).to_numpy()[1:]
 
-        same_as_prev[1:] = (
-            valid[1:]
-            & valid[:-1]
-            & (values[1:] == values[:-1])
-            & consecutive_hour
-        )
+        same_as_prev[1:] = valid[1:] & valid[:-1] & (values[1:] == values[:-1]) & consecutive_hour
 
     run_id = np.cumsum(~same_as_prev)
     counts = np.bincount(run_id)
@@ -50,6 +42,7 @@ def _flatline_mask(s: pd.Series, min_hours: int) -> pd.Series:
     mask = valid & (run_lengths >= int(min_hours))
 
     return pd.Series(mask, index=s.index)
+
 
 def _saturation_mask(s: pd.Series, cap: float, atol: float = 1e-6) -> pd.Series:
     return s >= (cap - atol)
