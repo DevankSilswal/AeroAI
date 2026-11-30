@@ -64,9 +64,7 @@ assert meta.get("model_sha256") == actual, "Champion checksum mismatch"
 print("Champion SHA256 verified:", actual)
 PY
 
-printf '\n========== 8/8 API TESTS + DOCKER BUILD ==========\n'
+printf '\n========== 8/8 API TESTS ==========\n'
 AEROAI_ENV=dev python -m pytest -q tests/test_api.py
-# Docker image build is deterministic; runtime health/auth checks are also in .github/workflows/ci.yml.
-docker build -t aeroai:local .
 
 printf '\nALL LOCAL CHECKS PASSED. Push rebuild-v2 to run full GitHub Actions CI.\n'
