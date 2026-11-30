@@ -1,0 +1,20 @@
+2026-11-30T08:45:34+05:30	INFO	[vuln] Vulnerability scanning is enabled
+2026-11-30T08:45:34+05:30	INFO	[misconfig] Misconfiguration scanning is enabled
+2026-11-30T08:45:34+05:30	INFO	[checks-client] Using existing checks from cache	path="/Users/devanksilswal/Library/Caches/trivy/policy/content"
+2026-11-30T08:45:35+05:30	INFO	[secret] Secret scanning is enabled
+2026-11-30T08:45:35+05:30	INFO	[secret] If your scanning is slow, please try '--scanners vuln,misconfig' to disable secret scanning
+2026-11-30T08:45:35+05:30	INFO	[secret] Please see https://trivy.dev/docs/v0.76/guide/scanner/secret#recommendation for faster secret detection
+2026-11-30T08:45:37+05:30	INFO	Number of language-specific files	num=0
+2026-11-30T08:45:37+05:30	INFO	Detected config files	num=1
+
+Report Summary
+
+┌────────────┬────────────┬─────────────────┬─────────┬───────────────────┐
+│   Target   │    Type    │ Vulnerabilities │ Secrets │ Misconfigurations │
+├────────────┼────────────┼─────────────────┼─────────┼───────────────────┤
+│ Dockerfile │ dockerfile │        -        │    -    │         0         │
+└────────────┴────────────┴─────────────────┴─────────┴───────────────────┘
+Legend:
+- '-': Not scanned
+- '0': Clean (no security findings detected)
+

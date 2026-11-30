@@ -1,0 +1,180 @@
+{
+  "trained_at": "2026-11-30T06:38:51.675240+00:00",
+  "features": [
+    "PM2.5",
+    "PM10",
+    "NO2",
+    "SO2",
+    "CO",
+    "Ozone",
+    "AT",
+    "RH",
+    "WS",
+    "BP",
+    "SR",
+    "WD_sin",
+    "WD_cos",
+    "AQI",
+    "AQI_change_1d",
+    "AQI_lag1",
+    "PM2.5_lag1",
+    "PM10_lag1",
+    "AQI_lag2",
+    "PM2.5_lag2",
+    "PM10_lag2",
+    "AQI_lag3",
+    "PM2.5_lag3",
+    "PM10_lag3",
+    "AQI_lag7",
+    "PM2.5_lag7",
+    "PM10_lag7",
+    "AQI_mean3",
+    "AQI_std3",
+    "PM2.5_mean3",
+    "AQI_mean7",
+    "AQI_std7",
+    "PM2.5_mean7",
+    "AQI_mean14",
+    "AQI_std14",
+    "PM2.5_mean14",
+    "wx_temperature_2m",
+    "wx_relative_humidity_2m",
+    "wx_precipitation",
+    "wx_wind_speed_10m",
+    "wx_surface_pressure",
+    "wx_cloud_cover",
+    "doy_sin",
+    "doy_cos",
+    "dow",
+    "days_to_diwali",
+    "diwali_window",
+    "stubble_season",
+    "winter"
+  ],
+  "target": "AQI next day (CPCB method, daily)",
+  "data_end": "2026-11-28",
+  "train_rows": 1147,
+  "xgboost_params": {
+    "max_depth": 2,
+    "learning_rate": 0.04,
+    "n_estimators": 450,
+    "min_child_weight": 5,
+    "subsample": 0.9,
+    "colsample_bytree": 0.8,
+    "reg_lambda": 2.0,
+    "reg_alpha": 0.1,
+    "gamma": 0.0
+  },
+  "metrics": {
+    "xgboost": {
+      "rmse": 31.475792340939066,
+      "mae": 21.00322400002813,
+      "r2": 0.6887518457356945,
+      "fold_rmse": [
+        40.829,
+        30.049,
+        20.195,
+        29.122
+      ],
+      "by_season_rmse": {
+        "monsoon": 19.010207606054344,
+        "post-monsoon": 33.85783956392602,
+        "pre-monsoon": 29.292479583625987,
+        "winter": 41.74481927316217
+      },
+      "tuning": {
+        "method": "12 candidates; two expanding chronological validation windows",
+        "fold_parameters": [
+          {
+            "fold": 1,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 2,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 3,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 4,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          }
+        ]
+      },
+      "skill_vs_persistence": 0.17543631519783032
+    },
+    "persistence": {
+      "rmse": 38.17266382340228,
+      "mae": 22.790123456790123,
+      "r2": 0.5422183532575438,
+      "fold_rmse": [
+        46.182,
+        21.157,
+        21.783,
+        44.806
+      ],
+      "by_season_rmse": {
+        "monsoon": 20.5119657941588,
+        "post-monsoon": 53.775290033451405,
+        "pre-monsoon": 20.63018786057923,
+        "winter": 47.212782961820835
+      },
+      "skill_vs_persistence": 0.0
+    }
+  },
+  "gate": {
+    "skill": 0.17543631519783032,
+    "min_skill": 0.05,
+    "folds_won_pct": 0.75,
+    "min_folds_won_pct": 0.6,
+    "skill_ci90": [
+      0.0188,
+      0.3024
+    ],
+    "ci_method": "calendar_contiguous_moving_block_bootstrap",
+    "promote": true
+  },
+  "model_sha256": "8c907c788a3356d13f8fddf18c1d9fa393197e294bc2a8d7ceb3625c8365a72d"
+}
