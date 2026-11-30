@@ -23,6 +23,7 @@ dependencies = [
 serve = ["fastapi", "uvicorn[standard]", "prometheus-client"]
 track = ["mlflow"]
 dev = ["pytest", "httpx", "ruff", "bandit", "pip-audit", "pre-commit"]
+dashboard = ["streamlit"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

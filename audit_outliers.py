@@ -1,12 +1,12 @@
 
-import os
 import glob
-import re
 import hashlib
+import os
+import re
+
 import numpy as np
 import pandas as pd
 
-from sklearn.metrics import mean_absolute_error
 from aeroai.aqi import sub_index
 
 # Load hourly pollutant data
@@ -30,7 +30,7 @@ records = []
 
 for f in files:
     with open(f, "rb") as fp:
-        digest = hashlib.md5(fp.read()).hexdigest()
+        digest = hashlib.sha256(fp.read()).hexdigest()
 
     if digest in seen:
         continue
