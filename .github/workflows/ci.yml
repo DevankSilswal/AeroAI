@@ -66,7 +66,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scanners: vuln,secret,misconfig
@@ -397,7 +397,7 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/forecast)
           test "$code" = "401"
       - name: Scan container vulnerabilities
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: aeroai:ci
           severity: CRITICAL,HIGH
