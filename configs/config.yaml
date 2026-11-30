@@ -1,55 +1,63 @@
-station:
-  name: "Dehradun (CPCB/UKPCB station - set after data download)"
-  lat: 30.2694
-  lon: 78.0442
-
+features:
+  diwali_dates:
+  - '2019-10-27'
+  - '2020-11-14'
+  - '2021-11-04'
+  - '2022-10-24'
+  - '2023-11-12'
+  - '2024-11-01'
+  - '2025-10-20'
+  - '2026-11-08'
+  lags:
+  - 1
+  - 2
+  - 3
+  - 7
+  roll_windows:
+  - 3
+  - 7
+  - 14
+forecast_weather:
+  enabled: false
+  start: '2024-01-01'
+ingest:
+  min_fraction: 0.75
+mlflow:
+  enabled: true
+  experiment: aeroai-v2-proxy-final
+  tracking_uri: http://127.0.0.1:5001
 paths:
-  raw_cpcb_dir: data/raw/cpcb
-  weather_raw: data/raw/weather_hourly.parquet
+  daily: data/processed/daily.parquet
   forecast_raw: data/raw/forecast_prev1.parquet
   hourly: data/processed/hourly.parquet
   hourly_clean: data/processed/hourly_clean.parquet
-  daily: data/processed/daily.parquet
   model_dir: models/champion
   monitoring_dir: data/monitoring
-
-ingest:
-  min_fraction: 0.75      # sub-hourly -> hourly needs >= 75% of readings in the hour
-
+  raw_cpcb_dir: data/raw/cpcb
+  weather_raw: data/raw/weather_hourly.parquet
 quality:
   cleaning:
-    enabled: false           # off by default; see src/aeroai/clean.py docstring before enabling
-    # a column stuck on the exact same reading this many hours running is treated as a fault
-    flatline_columns: {BP: 24, WS: 48}
-    # a reading pinned at the sensor's maximum is treated as a fault, not a real extreme
-    saturation_caps: {PM10: 1000.0}
-  min_hours_24h: 16        # CPCB: >=16 valid hours for a 24h average
-  min_hours_8h: 6          # CPCB: >=6 valid hours for an 8h average
-  min_pollutants: 3        # CPCB: >=3 sub-indices, one must be PM2.5 or PM10
-  max_missing_pct: 40.0    # per key pollutant, hard fail above this
-  max_stale_days: 3        # forecast is blocked if latest data is older
-
-features:
-  lags: [1, 2, 3, 7]
-  roll_windows: [3, 7, 14]
-  # Verify these dates before trusting event features.
-  diwali_dates: ["2019-10-27", "2020-11-14", "2021-11-04", "2022-10-24",
-                 "2023-11-12", "2024-11-01", "2025-10-20", "2026-11-08"]
-
+    enabled: true
+    flatline_columns:
+      BP: 24
+      WS: 48
+    saturation_caps:
+      PM10: 1000.0
+  max_missing_pct: 40.0
+  max_stale_days: 3
+  min_hours_24h: 16
+  min_hours_8h: 6
+  min_pollutants: 3
+station:
+  lat: 30.2694
+  lon: 78.0442
+  name: Dehradun (CPCB/UKPCB station - set after data download)
 training:
-  n_splits: 4
-  test_days: 90
+  device: cpu
+  min_folds_won_pct: 0.6
+  min_skill: 0.05
   min_train_days: 365
-  min_skill: 0.05          # must beat persistence RMSE by >= 5%
-  min_folds_won_pct: 0.6   # ...and win in >= 60% of folds
-  device: cpu              # "cuda" on a GPU machine
+  n_splits: 4
   seed: 42
-  subindex_experiment: true   # also evaluate per-pollutant sub-index forecasting (max of them)
-
-forecast_weather:
-  enabled: false           # tomorrow's weather forecast as features (see README, Open-Meteo)
-  start: "2024-01-01"      # Previous Runs API (true day-ahead forecasts) starts in 2024-01
-
-mlflow:
-  enabled: false
-  experiment: aeroai-v2
+  subindex_experiment: true
+  test_days: 90

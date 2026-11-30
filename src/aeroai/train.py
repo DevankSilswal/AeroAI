@@ -222,19 +222,52 @@ def fit_and_save_champion(
 
 
 def log_mlflow(cfg: dict, report: dict) -> None:
-    try:
-        import mlflow
-    except ImportError:
-        return
-    mlflow.set_experiment(cfg["mlflow"]["experiment"])
+    """Log walk-forward metrics, promotion decision, and report to MLflow."""
+    import mlflow
+
+    settings = cfg.get("mlflow", {})
+    tracking_uri = settings.get("tracking_uri")
+    if tracking_uri:
+        mlflow.set_tracking_uri(tracking_uri)
+
+    mlflow.set_experiment(settings["experiment"])
+
+    gate = report["gate"]
     with mlflow.start_run(run_name="walk-forward"):
-        mlflow.log_params({"n_folds": report["n_folds"], "rows": report["n_rows"]})
-        for n, r in report["results"].items():
-            mlflow.log_metrics(
-                {
-                    f"{n}_rmse": r["rmse"],
-                    f"{n}_mae": r["mae"],
-                    f"{n}_skill": r["skill_vs_persistence"],
-                }
-            )
-        mlflow.log_dict(report, "report.json")
+        mlflow.set_tags(
+            {
+                "project": "AeroAI",
+                "run_type": "walk_forward_training",
+                "promotion_status": str(gate["promote"]),
+                "model_candidate": "xgboost",
+            }
+        )
+
+        mlflow.log_params(
+            {
+                "n_folds": report["n_folds"],
+                "n_rows": report["n_rows"],
+                "min_skill": gate["min_skill"],
+                "min_folds_won_pct": gate["min_folds_won_pct"],
+            }
+        )
+
+        metrics = {}
+        for name, result in report["results"].items():
+            for metric in ("rmse", "mae", "r2", "skill_vs_persistence"):
+                value = result.get(metric)
+                if value is not None:
+                    metrics[f"{name}_{metric}"] = float(value)
+
+        metrics.update(
+            {
+                "promotion_gate_passed": int(gate["promote"]),
+                "promotion_skill": float(gate["skill"]),
+                "promotion_folds_won_pct": float(gate["folds_won_pct"]),
+                "promotion_skill_ci90_lower": float(gate["skill_ci90"][0]),
+                "promotion_skill_ci90_upper": float(gate["skill_ci90"][1]),
+            }
+        )
+
+        mlflow.log_metrics(metrics)
+        mlflow.log_dict(report, "training_report.json")
