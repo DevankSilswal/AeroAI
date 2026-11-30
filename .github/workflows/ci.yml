@@ -155,6 +155,7 @@ jobs:
       - name: Build daily CPCB AQI
         run: |
           mkdir -p data/processed
+          python -m aeroai.cli clean
           python -m aeroai.cli build
           python - <<'PY'
           import pandas as pd
