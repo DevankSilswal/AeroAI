@@ -61,7 +61,7 @@ Release remains an immutable recovery point; approved promotions update the sepa
 ## CI stages
 GitHub Actions presents separate jobs for code quality, security, CPCB raw data, ingest and
 validation, daily AQI construction, walk-forward model comparison, champion promotion,
-forecast API verification, final summary, and Docker verification. The API smoke test uses a
+forecast API verification and final summary. The API smoke test uses a
 temporary CI-only stale-data allowance so a fixed historical CPCB snapshot can exercise real
 model inference; production freshness enforcement remains unchanged.
 
@@ -97,9 +97,9 @@ ruff/gitleaks/bandit.
 * Only 1,042 of 1,350 days have a valid AQI (station outages, e.g. 27 Sep - 16 Oct 2025).
 * AQI is Ozone-dominated on ~34 % of days, PM10 32 %, PM2.5 24 %, CO 10 %. Gas-sensor levels
   vary a lot between years; this is why the drift detector uses data-calibrated thresholds.
-* Verified on a Mac: Open-Meteo weather download, local API, and the Docker compose stack (api
-  healthy and serving /forecast from the container; Prometheus, Grafana, MLflow up). Not yet
-  verified: Prometheus alert rules firing, Grafana dashboards, MLflow-tracked training runs.
+* Native local execution without containers is the deployment target. API tests pass locally;
+  Prometheus/Grafana dashboards, alert rules, and MLflow-tracked training runs still need
+  end-to-end verification.
 * Diwali dates in `config.yaml` should be verified.
 
 ## Roadmap

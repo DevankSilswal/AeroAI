@@ -3,7 +3,7 @@
 #   SAST            bandit      Python source (src, scripts)
 #   dependencies    pip-audit   known CVEs in installed packages
 #   secrets         gitleaks    leaked keys in the working tree and git history
-#   filesystem      trivy fs    CVEs, secrets and Dockerfile/compose misconfigurations
+#   filesystem      trivy fs    CVEs, secrets and filesystem misconfigurations
 #   image           trivy image only when IMAGE=<name> is set (e.g. IMAGE=aqi-ai-project-api)
 # A scanner that is not installed is reported as SKIPPED and makes the script exit 2, so a
 # partial scan can never look like a clean one. Set ALLOW_SKIP=1 to accept that.

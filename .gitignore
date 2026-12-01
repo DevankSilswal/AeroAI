@@ -13,3 +13,4 @@ models/champion/
 .pytest_cache/
 .ruff_cache/
 reports/
+data/mlflow/

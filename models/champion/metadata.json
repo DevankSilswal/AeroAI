@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-29T11:30:08.219350+00:00",
+  "trained_at": "2026-11-30T18:21:11.928805+00:00",
   "features": [
     "PM2.5",
     "PM10",
@@ -54,24 +54,96 @@
   "target": "AQI next day (CPCB method, daily)",
   "data_end": "2026-11-28",
   "train_rows": 1147,
+  "xgboost_params": {
+    "max_depth": 2,
+    "learning_rate": 0.04,
+    "n_estimators": 450,
+    "min_child_weight": 5,
+    "subsample": 0.9,
+    "colsample_bytree": 0.8,
+    "reg_lambda": 2.0,
+    "reg_alpha": 0.1,
+    "gamma": 0.0
+  },
   "metrics": {
     "xgboost": {
-      "rmse": 33.73560274330396,
-      "mae": 22.804273220737283,
-      "r2": 0.6424552629224469,
+      "rmse": 31.475792340939066,
+      "mae": 21.00322400002813,
+      "r2": 0.6887518457356945,
       "fold_rmse": [
-        43.131,
-        32.607,
-        21.527,
-        31.753
+        40.829,
+        30.049,
+        20.195,
+        29.122
       ],
       "by_season_rmse": {
-        "monsoon": 19.721527289835148,
-        "post-monsoon": 37.37557383453316,
-        "pre-monsoon": 31.87757649514783,
-        "winter": 44.11012117914349
+        "monsoon": 19.010207606054344,
+        "post-monsoon": 33.85783956392602,
+        "pre-monsoon": 29.292479583625987,
+        "winter": 41.74481927316217
       },
-      "skill_vs_persistence": 0.11623661111588768
+      "tuning": {
+        "method": "12 candidates; two expanding chronological validation windows",
+        "fold_parameters": [
+          {
+            "fold": 1,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 2,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 3,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 4,
+            "params": {
+              "max_depth": 2,
+              "learning_rate": 0.02,
+              "n_estimators": 700,
+              "min_child_weight": 3,
+              "subsample": 0.8,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 5.0,
+              "reg_alpha": 0.0,
+              "gamma": 0.0
+            }
+          }
+        ]
+      },
+      "skill_vs_persistence": 0.17543631519783032
     },
     "persistence": {
       "rmse": 38.17266382340228,
@@ -93,11 +165,16 @@
     }
   },
   "gate": {
-    "skill": 0.11623661111588768,
+    "skill": 0.17543631519783032,
     "min_skill": 0.05,
     "folds_won_pct": 0.75,
     "min_folds_won_pct": 0.6,
+    "skill_ci90": [
+      0.0188,
+      0.3024
+    ],
+    "ci_method": "calendar_contiguous_moving_block_bootstrap",
     "promote": true
   },
-  "model_sha256": "adc37d5ec7edbb34648e4a48791d978beb6b53c554c1e77d797761b366287908"
+  "model_sha256": "8c907c788a3356d13f8fddf18c1d9fa393197e294bc2a8d7ceb3625c8365a72d"
 }

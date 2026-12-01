@@ -238,12 +238,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p models/champion
-          if gh release download champion-current -R "${GITHUB_REPOSITORY}" -p '*.json' -D models/champion; then
-            echo "Restored champion-current"
+          restore_dir="$(mktemp -d)"
+          trap 'rm -rf "$restore_dir"' EXIT
+
+          if gh release download champion-current -R "${GITHUB_REPOSITORY}" -p '*.json' -D "$restore_dir"; then
+            echo "Restored champion-current into temporary directory"
           else
-            gh release download champion-v1 -R "${GITHUB_REPOSITORY}" -p '*.json' -D models/champion
+            find "$restore_dir" -maxdepth 1 -type f -delete
+            gh release download champion-v1 -R "${GITHUB_REPOSITORY}" -p '*.json' -D "$restore_dir"
             echo "Restored immutable champion-v1 fallback"
           fi
+
+          test -s "$restore_dir/model.json"
+          test -s "$restore_dir/metadata.json"
+          cp -f "$restore_dir/model.json" models/champion/model.json
+          cp -f "$restore_dir/metadata.json" models/champion/metadata.json
           test -s models/champion/model.json
           test -s models/champion/metadata.json
       - name: Apply statistical and checksum gate
@@ -387,35 +396,3 @@ jobs:
           test "$TRAIN" = success
           test "$PROMOTION" = success
           test "$API" = success
-
-  docker:
-    name: "11 · Docker Build & Verification"
-    runs-on: ubuntu-latest
-    needs: security
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build container
-        run: docker build -t aeroai:ci .
-      - name: Start container
-        run: |
-          docker run -d --name api -e AEROAI_API_KEY=ci-key -p 8000:8000 aeroai:ci
-      - name: Verify health and API authentication
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf localhost:8000/health >/dev/null && break
-            sleep 1
-          done
-          curl -sf localhost:8000/health
-          code=$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/forecast)
-          test "$code" = "401"
-      - name: Scan container vulnerabilities
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: aeroai:ci
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          ignore-unfixed: true
-      - name: Cleanup
-        if: always()
-        run: docker rm -f api || true

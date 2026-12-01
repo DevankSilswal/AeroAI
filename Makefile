@@ -1,4 +1,4 @@
-.PHONY: install lint test security scan data train serve up down pipeline mlflow-train all
+.PHONY: install lint test security scan data train serve pipeline mlflow-train all
 PY ?= python
 
 install:
@@ -33,11 +33,5 @@ train:
 
 serve:
 	AEROAI_ENV=dev uvicorn aeroai.serve.api:app --reload
-
-up:
-	docker compose up -d --build
-
-down:
-	docker compose down
 
 all: lint test security

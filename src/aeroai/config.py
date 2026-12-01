@@ -11,7 +11,7 @@ import yaml
 def _find_root() -> Path:
     """Project root: AEROAI_PROJECT_ROOT if set, else the source checkout, else the cwd.
 
-    When the package is pip-installed (e.g. in the Docker image) `__file__` lives in
+    When the package is pip-installed  `__file__` lives in
     site-packages, so the checkout-relative guess is wrong; then use the working directory.
     """
     env = os.environ.get("AEROAI_PROJECT_ROOT")
