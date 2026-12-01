@@ -28,10 +28,13 @@ mlflow:
   tracking_uri: http://127.0.0.1:5001
 paths:
   daily: data/processed/daily.parquet
+  features: data/processed/features.parquet
   forecast_raw: data/raw/forecast_prev1.parquet
   hourly: data/processed/hourly.parquet
+  hourly_aqi: data/processed/hourly_aqi.parquet
   hourly_clean: data/processed/hourly_clean.parquet
   model_dir: models/champion
+  model_ready: data/processed/model_ready.parquet
   monitoring_dir: data/monitoring
   raw_cpcb_dir: data/raw/cpcb
   weather_raw: data/raw/weather_hourly.parquet
@@ -49,9 +52,10 @@ quality:
   min_hours_8h: 6
   min_pollutants: 3
 station:
+  id: site_5594
   lat: 30.2694
   lon: 78.0442
-  name: Dehradun (CPCB/UKPCB station - set after data download)
+  name: Doon University, Dehradun - UKPCB (site_5594)
 training:
   device: cpu
   min_folds_won_pct: 0.6

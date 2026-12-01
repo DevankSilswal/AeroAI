@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
+
+from aeroai.timeutil import assess_freshness, latest_complete_hour, now_ist, to_ist_naive
 
 PLAUSIBLE = {  # (min, max) physically plausible hourly values; CO in mg/m3
     "PM2.5": (0, 1500),
@@ -35,7 +39,13 @@ def solar_peak_hour(df: pd.DataFrame) -> int | None:
     return int(s.groupby(s.index.hour).mean().idxmax())
 
 
-def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
+def validate_hourly(
+    df: pd.DataFrame,
+    max_missing_pct: float = 40.0,
+    max_stale_days: int = 3,
+    now: datetime | pd.Timestamp | str | None = None,
+    reject_future: bool = True,
+) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -48,6 +58,13 @@ def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
     if n_dupes:
         raise DataQualityError(f"{n_dupes} duplicate timestamps")
 
+    cur_ist = now_ist(now)
+    max_ts = pd.Timestamp(df.index.max())
+    if reject_future and max_ts > (to_ist_naive(cur_ist) + pd.Timedelta(hours=1)):
+        errors.append(
+            f"future timestamps detected: newest={max_ts} > current_ist={to_ist_naive(cur_ist)}"
+        )
+
     full = pd.date_range(df.index.min().floor("h"), df.index.max().ceil("h"), freq="h")
     missing_slots = len(full) - df.index.nunique()
     gap_pct = 100 * missing_slots / len(full)
@@ -55,6 +72,7 @@ def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
         warnings.append(f"{gap_pct:.1f}% of hourly slots absent")
 
     cols = {}
+    out_of_range_total = 0
     for c in df.columns:
         s = df[c]
         miss = 100 * (1 - s.reindex(full).notna().mean())
@@ -63,8 +81,11 @@ def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
             lo, hi = PLAUSIBLE[c]
             bad = int(((s < lo) | (s > hi)).sum())
             entry["out_of_range"] = bad
+            out_of_range_total += bad
             if bad / max(len(s), 1) > 0.01:
                 errors.append(f"{c}: {bad} values outside plausible range [{lo},{hi}]")
+            elif bad > 0:
+                warnings.append(f"{c}: {bad} out-of-range reading(s) outside [{lo},{hi}]")
         if c in KEY_POLLUTANTS and miss > max_missing_pct:
             errors.append(f"{c}: {miss:.1f}% missing (limit {max_missing_pct}%)")
         cols[c] = entry
@@ -80,11 +101,33 @@ def validate_hourly(df: pd.DataFrame, max_missing_pct: float = 40.0) -> dict:
             f"timestamps look shifted: solar radiation peaks at {peak}:00 (expected ~12:00 local)"
         )
 
+    comp_hour = latest_complete_hour(df)
+    freshness = assess_freshness(
+        latest_observation=max_ts,
+        latest_complete=comp_hour,
+        now=cur_ist,
+        max_stale_days=max_stale_days,
+    )
+    for w in freshness["warnings"]:
+        if w not in warnings and not freshness["is_future"]:
+            warnings.append(w)
+
     report = {
+        "timezone": "Asia/Kolkata",
         "solar_peak_hour": peak,
         "rows": int(len(df)),
+        "duplicate_timestamps": n_dupes,
+        "out_of_range_total": out_of_range_total,
         "start": str(df.index.min()),
         "end": str(df.index.max()),
+        "latest_complete_hour": str(comp_hour) if comp_hour is not None else None,
+        "current_time_ist": freshness["current_time_ist"],
+        "latest_observation_ist": freshness["latest_observation_ist"],
+        "latest_complete_hour_ist": freshness["latest_complete_hour_ist"],
+        "data_age_days": freshness["data_age_days"],
+        "data_age_hours": freshness["data_age_hours"],
+        "freshness_status": freshness["freshness_status"],
+        "is_stale": freshness["is_stale"],
         "missing_hour_slots": int(missing_slots),
         "columns": cols,
         "errors": errors,

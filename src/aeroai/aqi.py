@@ -65,7 +65,8 @@ def daily_aqi(
     for p in POLLUTANTS_8H:
         if p in h:
             roll = h[p].rolling(8, min_periods=min_hours_8h).mean()
-            daily[p] = roll.resample("D").max()
+            g = h[p].resample("D")
+            daily[p] = roll.resample("D").max().where(g.count() >= min_hours_8h)
 
     out = pd.DataFrame(daily)
     sub = pd.DataFrame({f"{p}_AQI": sub_index(out[p], p) for p in out.columns})
@@ -88,4 +89,53 @@ def daily_aqi(
     out["AQI_category"] = aqi_category(aqi)
     out["dominant"] = dominant
     out["n_subindices"] = n_valid
+    return out
+
+
+def hourly_derived_aqi(
+    hourly: pd.DataFrame,
+    min_hours_24h: int = 16,
+    min_hours_8h: int = 6,
+    min_pollutants: int = 3,
+) -> pd.DataFrame:
+    """Compute a causal hourly rolling AQI estimate from hourly CPCB readings.
+
+    IMPORTANT: This is an hourly rolling derived indicator (24h trailing mean for
+    PM2.5/PM10/NO2/SO2/NH3 and 8h trailing mean for CO/Ozone), NOT an official
+    CPCB daily published AQI. Uses strictly past/current hours <= t (no future leakage).
+    """
+    h = hourly.sort_index()
+    h = h.reindex(pd.date_range(h.index.min().floor("h"), h.index.max().ceil("h"), freq="h"))
+
+    rolling_conc: dict[str, pd.Series] = {}
+    for p in POLLUTANTS_24H:
+        if p in h:
+            rolling_conc[p] = h[p].rolling(24, min_periods=min_hours_24h).mean()
+    for p in POLLUTANTS_8H:
+        if p in h:
+            rolling_conc[p] = h[p].rolling(8, min_periods=min_hours_8h).mean()
+
+    conc_df = pd.DataFrame(rolling_conc, index=h.index)
+    sub = pd.DataFrame(
+        {f"{p}_hourly_AQI": sub_index(conc_df[p], p) for p in conc_df.columns},
+        index=h.index,
+    )
+    n_valid = sub.notna().sum(axis=1)
+    pm_cols = [f"{p}_hourly_AQI" for p in PM if f"{p}_hourly_AQI" in sub]
+    has_pm = sub[pm_cols].notna().any(axis=1) if pm_cols else pd.Series(False, index=h.index)
+
+    est_aqi = sub.max(axis=1, skipna=True).where((n_valid >= min_pollutants) & has_pm)
+    dominant = pd.Series(np.nan, index=sub.index, dtype=object)
+    any_valid = sub.notna().any(axis=1)
+    dominant[any_valid] = sub[any_valid].idxmax(axis=1).str.replace("_hourly_AQI", "", regex=False)
+    dominant = dominant.where(est_aqi.notna())
+
+    out = pd.concat([conc_df.add_suffix("_rolling"), sub], axis=1)
+    out["hourly_derived_aqi"] = est_aqi
+    out["hourly_AQI_category"] = aqi_category(est_aqi)
+    out["dominant"] = dominant
+    out["n_subindices"] = n_valid
+    out["is_official_cpcb_aqi"] = False
+    out["aqi_basis"] = "hourly_rolling_estimate_non_official"
+    out.index.name = "timestamp"
     return out

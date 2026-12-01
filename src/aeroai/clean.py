@@ -16,6 +16,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from aeroai.validate import PLAUSIBLE
+
 
 def _flatline_mask(s: pd.Series, min_hours: int) -> pd.Series:
     """Flag identical readings only across uninterrupted hourly timestamps."""
@@ -54,7 +56,17 @@ def clean_hourly(hourly: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, dict]:
     thresholds, so making up a value here would hide the fault instead of removing it."""
     c = cfg["quality"]["cleaning"]
     out = hourly.copy()
-    report: dict = {"flatline": {}, "saturation": {}}
+    report: dict = {"flatline": {}, "saturation": {}, "out_of_range": {}}
+
+    for col, (lo, hi) in PLAUSIBLE.items():
+        if col not in out:
+            continue
+        vals = pd.to_numeric(out[col], errors="coerce")
+        mask = (vals < lo) | (vals > hi)
+        n = int(mask.sum())
+        if n:
+            report["out_of_range"][col] = {"hours_removed": n, "min": lo, "max": hi}
+            out.loc[mask, col] = np.nan
 
     for col, min_hours in c.get("flatline_columns", {}).items():
         if col not in out:
@@ -82,5 +94,6 @@ def clean_hourly(hourly: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, dict]:
     report["rows"] = int(len(out))
     flat_n = sum(v["hours_removed"] for v in report["flatline"].values())
     sat_n = sum(v["hours_removed"] for v in report["saturation"].values())
-    report["total_cells_removed"] = flat_n + sat_n
+    oor_n = sum(v["hours_removed"] for v in report["out_of_range"].values())
+    report["total_cells_removed"] = flat_n + sat_n + oor_n
     return out, report
