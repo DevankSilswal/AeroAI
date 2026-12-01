@@ -95,15 +95,17 @@ def main() -> None:
     promoted = promote(args.candidate_dir, args.champion_dir, args.report, args.result)
     status_path = args.result.parent / "pipeline_status.json"
     if status_path.exists():
-        from aeroai.timeutil import now_ist
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
 
+        now_iso = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
         payload = json.loads(status_path.read_text(encoding="utf-8"))
         payload.setdefault("stages", {})["promotion"] = {
             "status": "success" if promoted else "skipped",
-            "updated_at_ist": now_ist().isoformat(),
+            "updated_at_ist": now_iso,
             "details": json.loads(args.result.read_text(encoding="utf-8")),
         }
-        payload["last_updated_ist"] = now_ist().isoformat()
+        payload["last_updated_ist"] = now_iso
         status_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
