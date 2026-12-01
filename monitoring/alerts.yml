@@ -16,3 +16,13 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "AeroAI API is unreachable"}
+      - alert: AeroAIDataQualityFailed
+        expr: aeroai_data_quality_ok == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "AeroAI hourly data quality validation failed"}
+      - alert: AeroAIPipelineFailed
+        expr: aeroai_pipeline_ok == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "One or more AeroAI pipeline stages failed"}

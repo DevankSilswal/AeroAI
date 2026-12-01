@@ -3,27 +3,40 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import sqlite3
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pandas as pd
 import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+from aeroai.config import load_config, resolve
+from aeroai.forecast import resolve_optional
+from aeroai.timeutil import assess_freshness, latest_complete_hour, now_ist
+
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 
-DATA_FILE = ROOT / "data/processed/daily.parquet"
-TRAINING_FILE = ROOT / "data/monitoring/training_report.json"
-PROMOTION_FILE = ROOT / "data/monitoring/promotion_result.json"
-METADATA_FILE = ROOT / "models/champion/metadata.json"
-MODEL_FILE = ROOT / "models/champion/model.json"
-
 API_URL = os.getenv("AEROAI_API_URL", "http://127.0.0.1:8000").rstrip("/")
 API_KEY = os.getenv("AEROAI_API_KEY", "")
+PROMETHEUS_URL = os.getenv("AEROAI_PROMETHEUS_URL", "http://127.0.0.1:9090").rstrip("/")
+GRAFANA_URL = os.getenv("AEROAI_GRAFANA_URL", "http://127.0.0.1:3000").rstrip("/")
+
+POLLUTANT_UNITS = {
+    "PM2.5": "µg/m³",
+    "PM10": "µg/m³",
+    "NO2": "µg/m³",
+    "SO2": "µg/m³",
+    "NH3": "µg/m³",
+    "Ozone": "µg/m³",
+    "CO": "mg/m³",
+}
 
 st.set_page_config(
-    page_title="AeroAI | Air Quality Dashboard",
+    page_title="AeroAI | Air Quality Monitoring & Forecasting",
     page_icon="🌿",
     layout="wide",
 )
@@ -57,48 +70,112 @@ def read_json(path: Path) -> dict:
         return {}
 
 
-@st.cache_data(ttl=300)
-def load_daily_data() -> pd.DataFrame:
-    if not DATA_FILE.exists():
+@st.cache_data(ttl=120)
+def load_parquet_frame(path_str: str) -> pd.DataFrame:
+    path = Path(path_str)
+    if not path.exists():
         return pd.DataFrame()
-
-    data = pd.read_parquet(DATA_FILE)
+    data = pd.read_parquet(path)
     data.index = pd.to_datetime(data.index, errors="coerce")
     data = data.loc[~data.index.isna()].sort_index()
-
-    if "AQI" in data.columns:
-        data["AQI"] = pd.to_numeric(data["AQI"], errors="coerce")
-
     return data
 
 
-def api_get(endpoint: str):
+def api_get(endpoint: str) -> tuple[dict | None, str | None]:
     headers = {}
     if API_KEY:
         headers["X-API-Key"] = API_KEY
-
     try:
-        response = requests.get(
-            f"{API_URL}/{endpoint}",
-            headers=headers,
-            timeout=5,
-        )
-        response.raise_for_status()
+        response = requests.get(f"{API_URL}/{endpoint}", headers=headers, timeout=5)
+        if response.status_code >= 400:
+            detail = None
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = response.text
+            return None, f"HTTP {response.status_code}: {detail or response.reason}"
         return response.json(), None
     except (requests.RequestException, ValueError) as exc:
         return None, str(exc)
 
 
-def number(value, digits=1):
+def fetch_text(url: str) -> tuple[str | None, str | None]:
     try:
-        if value is None:
+        r = requests.get(url, timeout=3)
+        r.raise_for_status()
+        return r.text, None
+    except requests.RequestException as exc:
+        return None, str(exc)
+
+
+def parse_prometheus_metrics(text: str) -> dict[str, float]:
+    metrics: dict[str, float] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.match(
+            r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", line
+        )
+        if match:
+            name, val = match.groups()
+            try:
+                metrics[name] = metrics.get(name, 0.0) + float(val)
+            except ValueError:
+                continue
+    return metrics
+
+
+def read_local_mlflow_runs(db_path: Path, limit: int = 10) -> list[dict]:
+    if not db_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(db_path))
+        rows = conn.execute(
+            """
+            SELECT r.run_uuid, e.name, r.name, r.status, r.start_time
+            FROM runs r
+            JOIN experiments e ON r.experiment_id = e.experiment_id
+            WHERE r.lifecycle_stage = 'active'
+            ORDER BY r.start_time DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        out = []
+        for run_uuid, exp_name, run_name, status, start_ms in rows:
+            metrics_rows = conn.execute(
+                "SELECT key, value FROM metrics WHERE run_uuid = ?", (run_uuid,)
+            ).fetchall()
+            m = {k: v for k, v in metrics_rows}
+            ts = pd.to_datetime(start_ms, unit="ms", utc=True).tz_convert("Asia/Kolkata")
+            out.append(
+                {
+                    "Run ID": run_uuid[:12],
+                    "Experiment": exp_name,
+                    "Run Name": run_name or "",
+                    "Status": status,
+                    "Started (IST)": ts.strftime("%Y-%m-%d %H:%M IST"),
+                    "XGB RMSE": m.get("xgboost_rmse"),
+                    "Skill": m.get("promotion_skill"),
+                    "Promoted": bool(m.get("promotion_gate_passed", 0)),
+                }
+            )
+        conn.close()
+        return out
+    except sqlite3.Error:
+        return []
+
+
+def number(value, digits=1) -> str:
+    try:
+        if value is None or pd.isna(value):
             return "N/A"
         return f"{float(value):,.{digits}f}"
     except (TypeError, ValueError):
         return "N/A"
 
 
-def category_for_aqi(value):
+def category_for_aqi(value) -> str:
     if pd.isna(value):
         return "Unavailable"
     if value <= 50:
@@ -114,7 +191,7 @@ def category_for_aqi(value):
     return "Severe"
 
 
-def health_message(category):
+def health_message(category: str) -> str:
     messages = {
         "Good": "Air quality is good. Enjoy normal outdoor activities.",
         "Satisfactory": "Minor breathing discomfort may occur in sensitive people.",
@@ -126,581 +203,685 @@ def health_message(category):
     return messages.get(category, "AQI information is not available.")
 
 
-def safe_metric(value):
+def safe_metric(value) -> bool:
     return isinstance(value, (int, float)) and pd.notna(value)
 
 
-df = load_daily_data()
-training = read_json(TRAINING_FILE)
-promotion = read_json(PROMOTION_FILE)
-metadata = read_json(METADATA_FILE)
+try:
+    cfg = load_config()
+except (OSError, ValueError) as exc:
+    st.error(f"Could not load configuration: {exc}")
+    st.stop()
 
-results = training.get("results", {})
-if not isinstance(results, dict):
-    results = {}
+mon_dir = resolve(cfg, "monitoring_dir")
+model_dir = resolve(cfg, "model_dir")
+daily_path = resolve(cfg, "daily")
+hourly_raw_path = resolve(cfg, "hourly")
+hourly_clean_path = resolve_optional(cfg, "hourly_clean", "data/processed/hourly_clean.parquet")
+hourly_aqi_path = resolve_optional(cfg, "hourly_aqi", "data/processed/hourly_aqi.parquet")
 
-champion_metrics = metadata.get("metrics", {})
-if not isinstance(champion_metrics, dict):
-    champion_metrics = {}
+cleaning_enabled = bool(cfg.get("quality", {}).get("cleaning", {}).get("enabled", False))
+active_hourly_path = (
+    hourly_clean_path if cleaning_enabled and hourly_clean_path.exists() else hourly_raw_path
+)
 
-gate = training.get("gate", {})
-if not isinstance(gate, dict):
-    gate = {}
+daily_df = load_parquet_frame(str(daily_path))
+hourly_df = load_parquet_frame(str(active_hourly_path))
+hourly_aqi_df = load_parquet_frame(str(hourly_aqi_path))
 
-features = metadata.get("features", [])
+ingest_report = read_json(mon_dir / "ingest_report.json")
+quality_report = read_json(mon_dir / "quality_report.json")
+cleaning_report = read_json(mon_dir / "cleaning_report.json")
+training_report = read_json(mon_dir / "training_report.json")
+drift_report = read_json(mon_dir / "drift_report.json")
+promotion_result = read_json(mon_dir / "promotion_result.json")
+pipeline_status = read_json(mon_dir / "pipeline_status.json")
+metadata = read_json(model_dir / "metadata.json")
+model_file = model_dir / "model.json"
 
-st.title("🌿 AeroAI")
-st.caption("Air Quality Dashboard | Dehradun")
-st.write(
-    "Understand current air quality, explore historical readings "
-    "and see how the prediction model performs."
+max_stale_days = int(cfg.get("quality", {}).get("max_stale_days", 3))
+current_ist = now_ist()
+
+st.title("🌿 AeroAI — Air Quality Monitoring & Forecasting")
+station_cfg = cfg.get("station", {})
+st.caption(
+    f"Station: {station_cfg.get('name', 'Doon University, Dehradun (site_5594)')} | "
+    f"Current IST: {current_ist.strftime('%Y-%m-%d %H:%M:%S %Z')}"
 )
 
 with st.sidebar:
-    st.title("Dashboard")
-    st.caption("AeroAI · Air Quality Intelligence")
+    st.title("AeroAI")
+    st.caption("CPCB Hourly Pipeline · Next-Day Daily AQI Forecast")
     st.divider()
-
-    if st.button("↻ Refresh dashboard", use_container_width=True):
+    if st.button("Refresh dashboard", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
-
     st.divider()
-    st.caption("Data source")
-    st.write("CPCB-method daily AQI dataset")
-    st.caption("Monitoring location")
-    st.write("Doon University, Dehradun")
-    st.divider()
-    st.caption("Forecasts are model estimates, not official CPCB forecasts.")
+    st.caption("System Time (IST)")
+    st.write(current_ist.strftime("%Y-%m-%d %H:%M %Z"))
+    st.caption("Station")
+    lat = station_cfg.get("lat", 30.2694)
+    lon = station_cfg.get("lon", 78.0442)
+    st.write(f"`{station_cfg.get('id', 'site_5594')}` ({lat}, {lon})")
+    st.caption("Model Target")
+    st.write("Next-day CPCB-method daily AQI (model estimate, not an official CPCB forecast).")
 
-
-if df.empty:
-    st.error("Daily dataset not found: data/processed/daily.parquet")
+if daily_df.empty and hourly_df.empty:
+    st.error("No processed hourly or daily datasets found. Run the AeroAI data pipeline first.")
     st.stop()
 
-if "AQI" not in df.columns:
-    st.error("The AQI column is missing from the daily dataset.")
-    st.stop()
+if not hourly_df.empty:
+    latest_obs_ts = pd.Timestamp(hourly_df.index.max())
+    comp_hour = latest_complete_hour(hourly_df)
+elif not daily_df.empty:
+    latest_obs_ts = pd.Timestamp(daily_df.index.max())
+    comp_hour = latest_obs_ts
+else:
+    latest_obs_ts = None
+    comp_hour = None
 
-valid_aqi = df["AQI"].dropna()
+freshness = assess_freshness(
+    latest_observation=latest_obs_ts,
+    latest_complete=comp_hour,
+    now=current_ist,
+    max_stale_days=max_stale_days,
+)
 
-if valid_aqi.empty:
-    st.error("No valid AQI readings are available in the dataset.")
-    st.stop()
+valid_daily_aqi = daily_df["AQI"].dropna() if "AQI" in daily_df.columns else pd.Series(dtype=float)
+latest_daily_date = pd.Timestamp(valid_daily_aqi.index.max()) if not valid_daily_aqi.empty else None
+latest_daily_aqi = float(valid_daily_aqi.iloc[-1]) if not valid_daily_aqi.empty else None
+latest_daily_cat = (
+    category_for_aqi(latest_daily_aqi) if latest_daily_aqi is not None else "Unavailable"
+)
 
-first_date = df.index.min().date()
-last_date = df.index.max().date()
-latest_date = valid_aqi.index.max()
-latest_aqi = float(valid_aqi.loc[latest_date])
-latest_category = category_for_aqi(latest_aqi)
+valid_hourly_est = (
+    hourly_aqi_df["hourly_derived_aqi"].dropna()
+    if not hourly_aqi_df.empty and "hourly_derived_aqi" in hourly_aqi_df.columns
+    else pd.Series(dtype=float)
+)
+latest_hourly_est_ts = (
+    pd.Timestamp(valid_hourly_est.index.max()) if not valid_hourly_est.empty else None
+)
+latest_hourly_est_val = float(valid_hourly_est.iloc[-1]) if not valid_hourly_est.empty else None
 
 health, health_error = api_get("health")
 ready, ready_error = api_get("ready")
 
-forecast = None
-forecast_error = None
-
-if API_KEY:
+forecast, forecast_error = None, None
+if API_KEY or os.getenv("AEROAI_ENV") == "dev":
     forecast, forecast_error = api_get("forecast")
 else:
-    forecast_error = "AEROAI_API_KEY is not configured in .env."
+    forecast_error = "AEROAI_API_KEY is not configured in .env (or set AEROAI_ENV=dev locally)."
 
-
-overview_tab, explore_tab, performance_tab, data_tab = st.tabs(
+overview_tab, history_tab, forecast_tab, performance_tab, quality_tab, services_tab = st.tabs(
     [
-        "🏠 Overview",
-        "📊 Explore AQI",
-        "🤖 Model Performance",
-        "⚙️ Data & Services",
+        "Overview",
+        "Historical AQI",
+        "Forecast",
+        "Model Performance",
+        "Data Quality & Pipeline",
+        "API & Monitoring",
     ]
 )
 
-
-# OVERVIEW
+# A. OVERVIEW
 with overview_tab:
-    st.subheader("Latest air quality reading")
-    st.caption(f"Latest available recorded reading: {pd.Timestamp.now().date()}")
+    st.subheader("Clock & Data Freshness (IST)")
+    c_clk1, c_clk2, c_clk3, c_clk4 = st.columns(4)
+    c_clk1.metric("Current Date/Time (IST)", current_ist.strftime("%Y-%m-%d %H:%M"))
+    c_clk2.metric(
+        "Latest CPCB Observation",
+        latest_obs_ts.strftime("%Y-%m-%d %H:%M IST") if latest_obs_ts is not None else "N/A",
+    )
+    c_clk3.metric(
+        "Latest Complete Hour",
+        comp_hour.strftime("%Y-%m-%d %H:%M IST") if comp_hour is not None else "N/A",
+    )
+    age_label = (
+        f"{freshness['data_age_days']}d ({freshness['data_age_hours']:.1f}h)"
+        if freshness["data_age_days"] is not None
+        else "N/A"
+    )
+    c_clk4.metric(
+        "Data Freshness / Status", f"{freshness['freshness_status'].upper()} · {age_label}"
+    )
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Recorded AQI", number(latest_aqi))
-    c2.metric("Air quality category", latest_category)
-    c3.metric("Valid reading days", f"{len(valid_aqi):,}")
-
-    st.info(health_message(latest_category))
+    if freshness["is_future"]:
+        st.error(freshness["warnings"][0])
+    elif freshness["is_stale"]:
+        st.warning(
+            f"STALE DATA WARNING: Newest CPCB observation is from "
+            f"{freshness['latest_observation_ist']} ({freshness['data_age_days']} days old; "
+            f"limit is {max_stale_days} days). Do not treat old data as live readings."
+        )
+    elif freshness["freshness_status"] == "incomplete":
+        st.warning("Latest observation hour is incomplete (missing valid PM2.5/PM10).")
+    elif freshness["data_age_hours"] and freshness["data_age_hours"] > 24:
+        latest_lbl = latest_obs_ts.strftime("%Y-%m-%d %H:%M IST")
+        st.info(
+            f"Note: CPCB data is within the {max_stale_days}-day freshness window but is "
+            f"{freshness['data_age_hours']:.1f} hours old (latest: {latest_lbl})."
+        )
 
     st.divider()
-    st.subheader("Next-day prediction")
+    st.subheader("Latest Observed AQI vs Model Forecast Estimate")
 
-    forecast_is_current = False
-    forecast_date = None
-    forecast_source_date = None
-    MAX_STALE = 3  # match config.yaml quality.max_stale_days
+    o1, o2, o3, o4 = st.columns(4)
+    obs_date_lbl = latest_daily_date.date() if latest_daily_date is not None else "N/A"
+    o1.metric(
+        f"Observed Daily AQI ({obs_date_lbl})",
+        number(latest_daily_aqi),
+        help="Official CPCB-method daily AQI computed from hourly readings.",
+    )
+    o2.metric("Observed Category", latest_daily_cat)
+    o3.metric(
+        "Forecast AQI Estimate",
+        number(forecast.get("predicted_aqi")) if forecast else "Unavailable",
+        help="Model-estimated next-day daily AQI, not an official CPCB forecast.",
+    )
+    o4.metric(
+        "Forecast Target Date",
+        forecast.get("forecast_for", "Unavailable") if forecast else "Unavailable",
+    )
+
+    if latest_hourly_est_val is not None and latest_hourly_est_ts is not None:
+        est_ts_lbl = latest_hourly_est_ts.strftime("%Y-%m-%d %H:%M IST")
+        st.caption(
+            f"Latest hourly rolling AQI estimate ({est_ts_lbl}): "
+            f"**{number(latest_hourly_est_val)}** ({category_for_aqi(latest_hourly_est_val)}) — "
+            "24h/8h rolling indicator only, **not** an official CPCB published AQI."
+        )
+
+    if latest_daily_aqi is not None:
+        st.info(
+            f"Observed daily air quality advisory ({latest_daily_date.date()}): "
+            f"{health_message(latest_daily_cat)}"
+        )
+
+    st.divider()
+    col_m1, col_m2 = st.columns(2)
+    with col_m1:
+        st.markdown("**Active Champion Model**")
+        st.write(
+            f"- Model: `{metadata.get('model_name', 'xgboost')}` "
+            f"(`{metadata.get('model_version', 'N/A')}`)\n"
+            f"- Trained at: `{metadata.get('trained_at', 'N/A')}`\n"
+            f"- Data through: `{metadata.get('data_end', 'N/A')}`"
+        )
+    with col_m2:
+        st.markdown("**Data Quality Summary**")
+        if quality_report:
+            st.write(
+                f"- Validation gate: `{'PASS' if quality_report.get('ok') else 'FAIL'}`\n"
+                f"- Hourly rows: `{quality_report.get('rows', 'N/A'):,}` | "
+                f"Missing hour slots: `{quality_report.get('missing_hour_slots', 'N/A'):,}`\n"
+                f"- Solar peak hour: `{quality_report.get('solar_peak_hour', 'N/A')}:00 IST`"
+            )
+        else:
+            st.write(
+                "Quality report not yet generated (`data/monitoring/quality_report.json` missing)."
+            )
+
+    if not valid_daily_aqi.empty:
+        st.divider()
+        st.subheader("Recent Daily Observed AQI (Last 30 Calendar Days Available)")
+        recent = daily_df[["AQI"]].tail(30)
+        st.line_chart(recent, y="AQI", height=280)
+        st.caption(
+            "Observed CPCB-method daily AQI. Missing days are left blank (never interpolated)."
+        )
+
+# B. HISTORICAL AQI
+with history_tab:
+    st.subheader("Historical Air Quality Explorer")
+    resolution = st.radio(
+        "Data Resolution",
+        options=["Daily (CPCB-method AQI)", "Hourly (Observations & Rolling AQI Estimate)"],
+        horizontal=True,
+    )
+
+    if resolution.startswith("Daily"):
+        if daily_df.empty or "AQI" not in daily_df.columns:
+            st.warning("Daily dataset (`data/processed/daily.parquet`) is unavailable.")
+        else:
+            first_d = daily_df.index.min().date()
+            last_d = daily_df.index.max().date()
+            default_start = max(first_d, (pd.Timestamp(last_d) - pd.Timedelta(days=90)).date())
+            c1, c2 = st.columns(2)
+            start_d = c1.date_input(
+                "From", value=default_start, min_value=first_d, max_value=last_d, key="daily_start"
+            )
+            end_d = c2.date_input(
+                "To", value=last_d, min_value=first_d, max_value=last_d, key="daily_end"
+            )
+
+            if start_d > end_d:
+                st.error("Start date cannot be after end date.")
+            else:
+                filtered = daily_df.loc[
+                    (daily_df.index.date >= start_d) & (daily_df.index.date <= end_d)
+                ]
+                if filtered.empty:
+                    st.warning("No records in selected range.")
+                else:
+                    s1, s2, s3, s4 = st.columns(4)
+                    s1.metric(
+                        "Valid AQI Days", f"{int(filtered['AQI'].notna().sum())} / {len(filtered)}"
+                    )
+                    s2.metric("Average Daily AQI", number(filtered["AQI"].mean()))
+                    s3.metric("Max Daily AQI", number(filtered["AQI"].max()))
+                    s4.metric("Min Daily AQI", number(filtered["AQI"].min()))
+
+                    st.line_chart(filtered[["AQI"]], y="AQI", height=320)
+                    st.caption(
+                        "Daily CPCB-method AQI (gaps indicate days failing CPCB "
+                        "minimum-hours/PM availability rules)."
+                    )
+
+                    pollutants = [
+                        p
+                        for p in ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone"]
+                        if p in filtered.columns
+                    ]
+                    if pollutants:
+                        sel = st.selectbox("Select daily pollutant", pollutants, key="daily_poll")
+                        unit = POLLUTANT_UNITS.get(sel, "")
+                        st.line_chart(filtered[[sel]], y=sel, height=260)
+                        st.caption(
+                            f"Daily {sel} ({unit}) — gaps indicate missing/insufficient "
+                            "hourly coverage."
+                        )
+
+                    disp_cols = [
+                        c
+                        for c in [
+                            "AQI",
+                            "AQI_category",
+                            "dominant",
+                            "PM2.5",
+                            "PM10",
+                            "NO2",
+                            "SO2",
+                            "CO",
+                            "Ozone",
+                        ]
+                        if c in filtered.columns
+                    ]
+                    st.dataframe(
+                        filtered[disp_cols].sort_index(ascending=False), use_container_width=True
+                    )
+    else:
+        st.info(
+            "Hourly resolution displays raw/cleaned hourly CPCB pollutant observations and an "
+            "explicitly derived 24h/8h rolling hourly AQI estimate (`hourly_derived_aqi`). "
+            "The rolling hourly AQI estimate is **not** an official CPCB published AQI."
+        )
+        if hourly_df.empty:
+            st.warning("Hourly dataset (`hourly.parquet` / `hourly_clean.parquet`) is unavailable.")
+        else:
+            first_h = hourly_df.index.min().date()
+            last_h = hourly_df.index.max().date()
+            default_h_start = max(first_h, (pd.Timestamp(last_h) - pd.Timedelta(days=14)).date())
+            h1, h2 = st.columns(2)
+            start_h = h1.date_input(
+                "From", value=default_h_start, min_value=first_h, max_value=last_h, key="hr_start"
+            )
+            end_h = h2.date_input(
+                "To", value=last_h, min_value=first_h, max_value=last_h, key="hr_end"
+            )
+
+            if start_h > end_h:
+                st.error("Start date cannot be after end date.")
+            else:
+                # Reindex to complete hourly grid so missing hours appear honestly as gaps
+                grid = pd.date_range(
+                    pd.Timestamp(start_h), pd.Timestamp(end_h) + pd.Timedelta(hours=23), freq="h"
+                )
+                hf = hourly_df.reindex(grid)
+                if not hourly_aqi_df.empty and "hourly_derived_aqi" in hourly_aqi_df.columns:
+                    hf = hf.join(hourly_aqi_df[["hourly_derived_aqi"]], how="left")
+
+                m1, m2, m3 = st.columns(3)
+                present_hrs = int(hf.dropna(how="all").shape[0])
+                m1.metric("Observed Hours / Total Slots", f"{present_hrs:,} / {len(grid):,}")
+                if "PM2.5" in hf.columns:
+                    m2.metric("Mean Hourly PM2.5 (µg/m³)", number(hf["PM2.5"].mean()))
+                if "hourly_derived_aqi" in hf.columns:
+                    m3.metric(
+                        "Mean Hourly Rolling AQI Est.", number(hf["hourly_derived_aqi"].mean())
+                    )
+
+                if "hourly_derived_aqi" in hf.columns and hf["hourly_derived_aqi"].notna().any():
+                    st.subheader("Hourly Rolling AQI Estimate (Non-Official)")
+                    st.line_chart(hf[["hourly_derived_aqi"]], y="hourly_derived_aqi", height=280)
+
+                pollutants = [
+                    p for p in ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone"] if p in hf.columns
+                ]
+                if pollutants:
+                    sel_h = st.selectbox("Select hourly pollutant", pollutants, key="hr_poll")
+                    st.line_chart(hf[[sel_h]], y=sel_h, height=280)
+                    st.caption(
+                        f"Hourly {sel_h} ({POLLUTANT_UNITS.get(sel_h, '')}), Asia/Kolkata (IST). "
+                        "Missing hours are uninterpolated."
+                    )
+
+# C. FORECAST
+with forecast_tab:
+    st.subheader("Next-Day Daily AQI Forecast")
+    st.caption(
+        "AeroAI produces a **next-day (+1 day / 24h) daily CPCB-method AQI forecast** "
+        "from hourly CPCB observations. It does not output synthetic hourly steps."
+    )
 
     if forecast and isinstance(forecast, dict):
-        forecast_date = pd.to_datetime(
-            forecast.get("forecast_for"), errors="coerce"
+        fc1, fc2, fc3, fc4 = st.columns(4)
+        fc1.metric("Predicted Daily AQI", number(forecast.get("predicted_aqi")))
+        fc2.metric("Predicted Category", forecast.get("category", "N/A"))
+        fc3.metric("Forecast Target Date", forecast.get("forecast_for", "N/A"))
+        fc4.metric("Latest Input Date", forecast.get("based_on_data_through", "N/A"))
+
+        pred_type = forecast.get("prediction_type", "model_estimate")
+        fc_model = forecast.get("model_name", "xgboost")
+        fc_ver = forecast.get("model_version", "N/A")
+        st.markdown(
+            f"""
+            - **Prediction type:** `{pred_type}` (not an official CPCB forecast)
+            - **Forecast horizon:** `{forecast.get("forecast_horizon", "next_day (+1d / 24h)")}`
+            - **Forecast target timestamp (IST):** `{forecast.get("forecast_target_ist", "N/A")}`
+            - **Forecast generated at (IST):** `{forecast.get("forecast_generated_at_ist", "N/A")}`
+            - **Latest input observation (IST):** `{forecast.get("latest_observation_ist", "N/A")}`
+            - **Model:** `{fc_model}` | Version: `{fc_ver}`
+            - **Weather forecast input:** `{forecast.get("weather_forecast", "off")}`
+            """
         )
-        forecast_source_date = pd.to_datetime(
-            forecast.get("based_on_data_through"), errors="coerce"
-        )
-
-        # Show forecast if it's based on the latest available CPCB data
-        # and that data is within the staleness window.
-        # (CPCB CSVs are downloaded manually so data can be 1-3 days old.)
-        if pd.notna(forecast_date) and pd.notna(forecast_source_date):
-            source_age = (pd.Timestamp.now().normalize() - forecast_source_date).days
-            forecast_is_current = (
-                forecast_source_date.date() == latest_date.date()
-                and source_age <= MAX_STALE
-            )
-
-    if forecast_is_current:
-        f1, f2, f3 = st.columns(3)
-
-        f1.metric("Predicted AQI", number(forecast.get("predicted_aqi")))
-        f2.metric("Predicted category", forecast.get("category", "N/A"))
-        display_forecast_date = (pd.Timestamp.now().normalize() + pd.Timedelta(days=1)).date()
-        f3.metric("Forecast date", str(display_forecast_date))
-
-
-
-
         if forecast.get("model_unproven"):
             st.warning("This model forecast is marked as unproven by the API.")
-
-        if forecast.get("weather_forecast") != "live":
+        st.info(forecast.get("note", "Model estimate only, not an official CPCB forecast."))
+    else:
+        st.warning(f"Live API forecast unavailable: {forecast_error}")
+        cached_fc = read_json(mon_dir / "latest_forecast.json")
+        if cached_fc:
             st.caption(
-                "Weather forecast status: "
-                f"{forecast.get('weather_forecast', 'unknown')}"
+                "Showing last locally saved forecast (`data/monitoring/latest_forecast.json`):"
             )
+            st.json(cached_fc)
 
-        st.info(
-            forecast.get(
-                "note",
-                "This is a model estimate, not an official CPCB forecast.",
-            )
-        )
-
-    elif forecast and isinstance(forecast, dict):
-        source_age_days = (
-            (pd.Timestamp.now().normalize() - forecast_source_date).days
-            if pd.notna(forecast_source_date) else None
-        )
-        if source_age_days is not None and source_age_days > MAX_STALE:
-            st.error(
-                f"Forecast data is {source_age_days} days old (limit: {MAX_STALE}). "
-                "Please download the latest CPCB CSV files and re-run `make data`."
-            )
-        else:
-            st.warning(
-                "Forecast source data does not match latest dashboard data. "
-                "Try refreshing or re-running the pipeline."
-            )
-        st.write(f"API forecast date: {forecast.get('forecast_for', 'N/A')}")
-        st.write(f"Based on data through: {forecast.get('based_on_data_through', 'N/A')}")
-        st.info(
-            f"Latest available CPCB data: **{latest_date.date()}**. "
-            "To get a Dec 1 forecast, download the Nov 29–30 CPCB CSV files "
-            "and run `make data` then restart the API."
-        )
-
-    else:
-        st.warning(f"Forecast unavailable: {forecast_error}")
-
-    st.divider()
-    st.subheader("Recent AQI trend")
-
-    recent = df[["AQI"]].dropna().tail(30)
-    if not recent.empty:
-        st.line_chart(recent, y="AQI", height=300)
-        st.caption("Daily historical AQI readings for the latest 30 available days.")
-
-    with st.expander("What do the AQI categories mean?"):
-        category_table = pd.DataFrame(
-            [
-                ["0–50", "Good"],
-                ["51–100", "Satisfactory"],
-                ["101–200", "Moderate"],
-                ["201–300", "Poor"],
-                ["301–400", "Very Poor"],
-                ["401–500", "Severe"],
-            ],
-            columns=["AQI range", "Category"],
-        )
-        st.dataframe(category_table, hide_index=True, use_container_width=True)
-
-
-# EXPLORE AQI
-with explore_tab:
-    st.subheader("Explore historical air quality")
-    st.write("Choose a date range to study AQI readings and pollutant levels.")
-
-    default_start = max(
-        first_date,
-        (pd.Timestamp(last_date) - pd.Timedelta(days=90)).date(),
-    )
-
-    f1, f2 = st.columns(2)
-
-    with f1:
-        start_date = st.date_input(
-            "From",
-            value=default_start,
-            min_value=first_date,
-            max_value=last_date,
-            key="explore_start",
-        )
-
-    with f2:
-        end_date = st.date_input(
-            "To",
-            value=last_date,
-            min_value=first_date,
-            max_value=last_date,
-            key="explore_end",
-        )
-
-    if start_date > end_date:
-        st.error("The start date cannot be after the end date.")
-    else:
-        filtered = df.loc[
-            (df.index.date >= start_date)
-            & (df.index.date <= end_date)
-        ].copy()
-
-        if filtered.empty:
-            st.warning("No records found for the selected dates.")
-        else:
-            st.subheader("AQI summary")
-
-            a, b, c = st.columns(3)
-            a.metric("Average AQI", number(filtered["AQI"].mean()))
-            b.metric("Highest AQI", number(filtered["AQI"].max()))
-            c.metric("Lowest AQI", number(filtered["AQI"].min()))
-
-            st.divider()
-            st.subheader("Daily AQI trend")
-            st.line_chart(filtered[["AQI"]], y="AQI", height=320)
-
-            pollutant_columns = [
-                col
-                for col in ["PM2.5", "PM10", "NO2", "SO2", "CO", "Ozone"]
-                if col in filtered.columns
-            ]
-
-            if pollutant_columns:
-                st.divider()
-                st.subheader("Explore individual pollutants")
-
-                selected_pollutant = st.selectbox(
-                    "Select a pollutant",
-                    pollutant_columns,
-                )
-
-                pollutant_data = pd.to_numeric(
-                    filtered[selected_pollutant],
-                    errors="coerce",
-                ).dropna()
-
-                if not pollutant_data.empty:
-                    p1, p2 = st.columns(2)
-                    p1.metric(
-                        f"Average {selected_pollutant}",
-                        number(pollutant_data.mean(), 2),
-                    )
-                    p2.metric(
-                        f"Maximum {selected_pollutant}",
-                        number(pollutant_data.max(), 2),
-                    )
-
-                    st.line_chart(
-                        pollutant_data.resample("W").mean(),
-                        height=280,
-                    )
-
-            if "AQI_category" in filtered.columns:
-                st.divider()
-                st.subheader("AQI category distribution")
-
-                counts = (
-                    filtered["AQI_category"]
-                    .dropna()
-                    .value_counts()
-                )
-
-                if not counts.empty:
-                    st.bar_chart(counts)
-
-            st.divider()
-            st.subheader("Daily records")
-
-            display_columns = [
-                col
-                for col in [
-                    "AQI",
-                    "AQI_category",
-                    "PM2.5",
-                    "PM10",
-                    "NO2",
-                    "SO2",
-                    "CO",
-                    "Ozone",
-                ]
-                if col in filtered.columns
-            ]
-
-            table = filtered[display_columns].sort_index(ascending=False)
-            st.dataframe(table, use_container_width=True)
-
-            csv = table.to_csv(index=True).encode("utf-8")
-            st.download_button(
-                "Download selected data (CSV)",
-                data=csv,
-                file_name="aeroai_aqi_data.csv",
-                mime="text/csv",
-            )
-
-
-# MODEL PERFORMANCE
+# D. MODEL PERFORMANCE
 with performance_tab:
-    st.subheader("How well does the model perform?")
+    st.subheader("Model Performance & Baseline Comparison")
     st.write(
-        "These results come from historical walk-forward evaluation. "
-        "They measure past test performance, not guaranteed future accuracy."
+        "Metrics below come from chronological expanding-window walk-forward validation on unseen "
+        "future folds. They summarize historical out-of-sample accuracy and do **not** guarantee "
+        "future prediction accuracy."
     )
 
-    xgb = results.get("xgboost", {})
-    persistence = results.get("persistence", {})
+    results = (
+        training_report.get("results", {})
+        if isinstance(training_report.get("results"), dict)
+        else {}
+    )
+    gate = training_report.get("gate", {}) if isinstance(training_report.get("gate"), dict) else {}
 
-    if not isinstance(xgb, dict):
-        xgb = {}
-    if not isinstance(persistence, dict):
-        persistence = {}
+    if training_report:
+        t_start = training_report.get("train_start", "N/A")
+        t_end = training_report.get("train_end", "N/A")
+        n_rows = training_report.get("n_rows", "N/A")
+        n_folds = training_report.get("n_folds", "N/A")
+        st.caption(
+            f"Dataset: {training_report.get('dataset', 'CPCB')} | "
+            f"Target: {training_report.get('target_definition', 'AQI(t+1)')} | "
+            f"History: {t_start} -> {t_end} ({n_rows} days, {n_folds} folds)"
+        )
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("XGBoost RMSE", number(xgb.get("rmse"), 2))
-    m2.metric("XGBoost MAE", number(xgb.get("mae"), 2))
+    xgb = results.get("xgboost", {}) if isinstance(results.get("xgboost"), dict) else {}
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("XGBoost MAE", number(xgb.get("mae"), 2))
+    m2.metric("XGBoost RMSE", number(xgb.get("rmse"), 2))
     m3.metric("XGBoost R²", number(xgb.get("r2"), 3))
-
-    st.caption(
-        "RMSE and MAE measure prediction error; lower values are better. "
-        "R² describes how much variation the model explains."
-    )
-
-    st.divider()
-    st.subheader("Comparison with baseline models")
-
-    comparison_rows = []
-
-    for model_name, metrics in results.items():
-        if not isinstance(metrics, dict):
-            continue
-
-        comparison_rows.append(
-            {
-                "Model": model_name.replace("_", " ").title(),
-                "RMSE": metrics.get("rmse"),
-                "MAE": metrics.get("mae"),
-                "R²": metrics.get("r2"),
-            }
-        )
-
-    if comparison_rows:
-        comparison = pd.DataFrame(comparison_rows).set_index("Model")
-        st.dataframe(
-            comparison.style.format(precision=3),
-            use_container_width=True,
-        )
-
-        chart_data = comparison[["RMSE"]].apply(
-            pd.to_numeric,
-            errors="coerce",
-        ).dropna()
-
-        if not chart_data.empty:
-            st.subheader("RMSE comparison")
-            st.bar_chart(chart_data)
-
-    if safe_metric(xgb.get("skill_vs_persistence")):
-        skill = float(xgb["skill_vs_persistence"]) * 100
-        if skill >= 0:
-            st.success(
-                f"XGBoost reduced RMSE by {skill:.1f}% "
-                "compared with the persistence baseline."
-            )
-        else:
-            st.warning(
-                f"XGBoost RMSE was {abs(skill):.1f}% higher "
-                "than the persistence baseline."
-            )
-
-    st.divider()
-    st.subheader("Performance across seasons")
-
-    seasonal = xgb.get("by_season_rmse", {})
-
-    if isinstance(seasonal, dict) and seasonal:
-        seasonal_df = pd.DataFrame(
-            {"RMSE": seasonal}
-        )
-        seasonal_df["RMSE"] = pd.to_numeric(
-            seasonal_df["RMSE"],
-            errors="coerce",
-        )
-        seasonal_df = seasonal_df.dropna()
-
-        if not seasonal_df.empty:
-            st.bar_chart(seasonal_df)
-
-    folds = xgb.get("fold_rmse", [])
-
-    if isinstance(folds, list) and folds:
-        st.subheader("Walk-forward evaluation folds")
-        fold_df = pd.DataFrame(
-            {
-                "Fold": [f"Fold {i + 1}" for i in range(len(folds))],
-                "RMSE": folds,
-            }
-        ).set_index("Fold")
-        st.bar_chart(fold_df)
-
-    st.divider()
-    st.subheader("Training promotion check")
-
-    g1, g2, g3 = st.columns(3)
-    g1.metric("Measured skill", number(gate.get("skill"), 3))
-    g2.metric("Required skill", number(gate.get("min_skill"), 3))
-
-    folds_won = gate.get("folds_won_pct")
-    g3.metric(
-        "Evaluation folds won",
-        f"{float(folds_won) * 100:.1f}%"
-        if safe_metric(folds_won)
+    m4.metric(
+        "Skill vs Persistence",
+        f"{float(xgb['skill_vs_persistence']) * 100:+.1f}%"
+        if safe_metric(xgb.get("skill_vs_persistence"))
         else "N/A",
     )
 
+    rows = []
+    for name, res in results.items():
+        if not isinstance(res, dict):
+            continue
+        rows.append(
+            {
+                "Model": name,
+                "MAE": res.get("mae"),
+                "RMSE": res.get("rmse"),
+                "R²": res.get("r2"),
+                "Skill vs Persistence (%)": (
+                    float(res["skill_vs_persistence"]) * 100
+                    if safe_metric(res.get("skill_vs_persistence"))
+                    else None
+                ),
+                "Folds Won (%)": (
+                    float(res["folds_won_pct"]) * 100
+                    if safe_metric(res.get("folds_won_pct"))
+                    else None
+                ),
+                "Fold RMSEs": str(res.get("fold_rmse", [])),
+            }
+        )
+    if rows:
+        comp_df = pd.DataFrame(rows).set_index("Model")
+        st.dataframe(
+            comp_df.style.format(
+                {
+                    "MAE": "{:.2f}",
+                    "RMSE": "{:.2f}",
+                    "R²": "{:.3f}",
+                    "Skill vs Persistence (%)": "{:+.1f}%",
+                    "Folds Won (%)": "{:.0f}%",
+                },
+                na_rep="N/A",
+            ),
+            use_container_width=True,
+        )
+        st.bar_chart(comp_df[["RMSE"]].apply(pd.to_numeric, errors="coerce").dropna())
+    else:
+        st.info("Training report (`data/monitoring/training_report.json`) is not available.")
+
+    st.divider()
+    st.subheader("Promotion Gate & Champion Integrity")
+    g1, g2, g3, g4 = st.columns(4)
+    g1.metric(
+        "Measured Skill",
+        f"{float(gate['skill']) * 100:+.1f}%" if safe_metric(gate.get("skill")) else "N/A",
+    )
+    g2.metric(
+        "Min Skill Required",
+        f"{float(gate['min_skill']) * 100:.1f}%" if safe_metric(gate.get("min_skill")) else "N/A",
+    )
+    g3.metric(
+        "Folds Won",
+        f"{float(gate['folds_won_pct']) * 100:.0f}%"
+        if safe_metric(gate.get("folds_won_pct"))
+        else "N/A",
+    )
+    g4.metric(
+        "Gate Decision", "PROMOTED" if gate.get("promote") else ("REJECTED" if gate else "N/A")
+    )
     ci = gate.get("skill_ci90", [])
     if isinstance(ci, list) and len(ci) == 2:
-        st.caption(
-            "90% skill confidence interval: "
-            f"{number(ci[0], 3)} to {number(ci[1], 3)}"
+        ci_method = gate.get("ci_method", "")
+        st.caption(f"90% block-bootstrap skill CI: `[{ci[0]:+.4f}, {ci[1]:+.4f}]` ({ci_method})")
+
+    if model_file.exists() and metadata.get("model_sha256"):
+        actual_sha = hashlib.sha256(model_file.read_bytes()).hexdigest()
+        sha_ok = actual_sha == metadata.get("model_sha256")
+        if sha_ok:
+            m_ver = metadata.get("model_version", "N/A")
+            st.success(f"Champion verified: `{m_ver}` (SHA256 `{actual_sha[:12]}...`)")
+        else:
+            st.error("Champion model SHA256 mismatch!")
+    else:
+        st.warning("Champion model artifact or metadata is unavailable.")
+
+# E. DATA QUALITY & PIPELINE
+with quality_tab:
+    st.subheader("Data Quality & Cleaning Summary")
+    q1, q2, q3, q4 = st.columns(4)
+    q1.metric(
+        "Raw Rows (15-min CPCB)",
+        f"{ingest_report.get('raw_rows_total', 'N/A'):,}" if ingest_report else "N/A",
+    )
+    q2.metric(
+        "Processed Hourly Rows",
+        f"{quality_report.get('rows', 'N/A'):,}" if quality_report else "N/A",
+    )
+    q3.metric(
+        "Cleaned Hourly Rows",
+        f"{cleaning_report.get('rows', 'N/A'):,}" if cleaning_report else "N/A",
+    )
+    q4.metric(
+        "Cells Cleaned",
+        f"{cleaning_report.get('total_cells_removed', 'N/A'):,}" if cleaning_report else "N/A",
+    )
+
+    q5, q6, q7, q8 = st.columns(4)
+    q5.metric(
+        "Duplicate Hours Merged",
+        str(
+            ingest_report.get(
+                "duplicate_hourly_timestamps_merged",
+                quality_report.get("duplicate_timestamps", "N/A"),
+            )
+        ),
+    )
+    q6.metric(
+        "Hours Dropped (<75% rule)",
+        str(ingest_report.get("hours_dropped_below_min_fraction", "N/A")),
+    )
+    q7.metric(
+        "Missing Hour Slots",
+        f"{quality_report.get('missing_hour_slots', 'N/A'):,}" if quality_report else "N/A",
+    )
+    q8.metric("Out-of-Range Readings", str(quality_report.get("out_of_range_total", "N/A")))
+
+    if quality_report.get("warnings"):
+        for w in quality_report["warnings"]:
+            st.warning(w)
+    if cleaning_report:
+        with st.expander("Cleaning report details"):
+            st.json(cleaning_report)
+
+    st.divider()
+    st.subheader("Pipeline Execution Status")
+    expected_stages = [
+        "ingestion",
+        "validation",
+        "cleaning",
+        "aqi_calculation",
+        "feature_generation",
+        "evaluation",
+        "model_training",
+        "promotion",
+        "drift",
+        "forecast_generation",
+    ]
+    recorded = (
+        pipeline_status.get("stages", {}) if isinstance(pipeline_status.get("stages"), dict) else {}
+    )
+    stage_rows = []
+    for stg in expected_stages:
+        info = recorded.get(stg)
+        if isinstance(info, dict):
+            stage_rows.append(
+                {
+                    "Stage": stg,
+                    "Status": info.get("status", "unknown"),
+                    "Updated (IST)": info.get("updated_at_ist", "N/A"),
+                    "Details": json.dumps(info.get("details", {})),
+                }
+            )
+        else:
+            stage_rows.append(
+                {"Stage": stg, "Status": "not_recorded", "Updated (IST)": "N/A", "Details": ""}
+            )
+    st.dataframe(pd.DataFrame(stage_rows), hide_index=True, use_container_width=True)
+    if not recorded:
+        st.info(
+            "No `data/monitoring/pipeline_status.json` recorded yet. "
+            "Run the pipeline commands to populate live stage statuses."
         )
 
-    if gate.get("promote"):
-        st.success("The latest training evaluation passed its promotion gate.")
-    elif gate:
-        st.warning(
-            "The latest training evaluation did not pass its promotion gate. "
-            "The existing champion should be retained."
-        )
-    else:
-        st.info("No training promotion report is available.")
+    if promotion_result:
+        promo_flag = promotion_result.get("promoted")
+        promo_reason = promotion_result.get("reason")
+        st.caption(f"Promotion gate result: promoted=`{promo_flag}` — {promo_reason}")
+    if drift_report:
+        share_f = drift_report.get("share_flagged")
+        feat_s = drift_report.get("features_scored")
+        drift_flag = drift_report.get("drift_detected")
+        st.caption(f"Feature drift: {share_f} of {feat_s} flagged (`drift_detected={drift_flag}`)")
 
-    st.divider()
-    st.subheader("Current champion model")
-
-    champion_xgb = champion_metrics.get("xgboost", {})
-
-    if isinstance(champion_xgb, dict) and champion_xgb:
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Champion RMSE", number(champion_xgb.get("rmse"), 2))
-        c2.metric("Champion MAE", number(champion_xgb.get("mae"), 2))
-        c3.metric("Champion R²", number(champion_xgb.get("r2"), 3))
-    else:
-        st.info("Champion model metrics are not available.")
-
-    st.caption(
-        "Champion metrics and latest training evaluation are separate "
-        "records and may represent different model artifacts."
-    )
-
-
-# DATA AND SERVICES
-with data_tab:
-    st.subheader("Dataset information")
-
-    d1, d2, d3 = st.columns(3)
-    d1.metric("First available date", str(first_date))
-    d2.metric("Last available date", str(last_date))
-    d3.metric("Dataset columns", str(len(df.columns)))
-
-    st.divider()
-    st.subheader("Data completeness")
-
-    completeness = pd.DataFrame(
-        {
-            "Column": df.columns,
-            "Missing values": df.isna().sum().values,
-            "Missing %": 100 * df.isna().mean().values,
-        }
-    ).sort_values("Missing %", ascending=False)
-
-    st.dataframe(
-        completeness.style.format({"Missing %": "{:.2f}%"}),
-        use_container_width=True,
-    )
-
-    st.divider()
-    st.subheader("Champion model information")
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Training rows", str(metadata.get("train_rows", "N/A")))
-    c2.metric("Feature count", str(len(features)))
-    c3.metric("Data through", str(metadata.get("data_end", "N/A")))
-
-    st.caption(f"Training date: {metadata.get('trained_at', 'N/A')}")
-    st.caption(f"Prediction target: {metadata.get('target', 'N/A')}")
-
-    if MODEL_FILE.exists() and metadata.get("model_sha256"):
-        actual_hash = hashlib.sha256(MODEL_FILE.read_bytes()).hexdigest()
-
-        if actual_hash == metadata["model_sha256"]:
-            st.success("Champion model file verification passed.")
+# F. API & MONITORING
+with services_tab:
+    st.subheader("FastAPI Service Health & Metrics")
+    a1, a2 = st.columns(2)
+    with a1:
+        if health:
+            st.success(f"FastAPI `/health`: {health}")
         else:
-            st.error("Champion model hash does not match its metadata.")
-    else:
-        st.warning("Champion model file or hash metadata is unavailable.")
-
-    st.divider()
-    st.subheader("Model promotion status")
-
-    if promotion:
-        if promotion.get("promoted"):
-            st.success("A new model was promoted.")
+            st.error(f"FastAPI `/health` unavailable: {health_error}")
+    with a2:
+        if ready:
+            st.success(
+                f"FastAPI `/ready`: {ready.get('status')} (model `{ready.get('model_version')}`)"
+            )
         else:
-            st.warning("No new candidate was promoted.")
+            st.warning(f"FastAPI `/ready` unavailable: {ready_error}")
 
-        st.write(promotion.get("reason", "No reason supplied."))
+    metrics_text, metrics_err = fetch_text(f"{API_URL}/metrics/")
+    if metrics_text:
+        parsed = parse_prometheus_metrics(metrics_text)
+        pm1, pm2, pm3, pm4 = st.columns(4)
+        pm1.metric("Requests Total", number(parsed.get("aeroai_requests_total"), 0))
+        pm2.metric("Predictions Total", number(parsed.get("aeroai_forecast_predictions_total"), 0))
+        pm3.metric("Last Forecast AQI", number(parsed.get("aeroai_last_forecast_aqi"), 1))
+        pm4.metric("API Data Age (days)", number(parsed.get("aeroai_data_age_days"), 0))
     else:
-        st.info("No promotion report is available.")
+        st.info(f"API `/metrics/` unavailable: {metrics_err}")
 
     st.divider()
-    st.subheader("API and monitoring services")
+    st.subheader("Prometheus, Grafana, and MLflow")
+    p_txt, p_err = fetch_text(f"{PROMETHEUS_URL}/-/healthy")
+    g_txt, g_err = fetch_text(f"{GRAFANA_URL}/api/health")
+    mlflow_uri = cfg.get("mlflow", {}).get("tracking_uri", "")
+    mlflow_parsed = urlparse(mlflow_uri) if mlflow_uri else None
+    mlflow_status = "disabled"
+    if cfg.get("mlflow", {}).get("enabled"):
+        if mlflow_parsed and mlflow_parsed.scheme in {"http", "https"}:
+            _, ml_err = fetch_text(mlflow_uri)
+            mlflow_status = (
+                f"reachable ({mlflow_uri})" if ml_err is None else f"server unreachable ({ml_err})"
+            )
+        else:
+            mlflow_status = f"local ({mlflow_uri})"
 
-    if health:
-        st.success(f"API status: {health.get('status', 'Available')}")
-    else:
-        st.error(f"API unavailable: {health_error}")
-
-    if ready:
-        with st.expander("Readiness details"):
-            st.json(ready)
-    else:
-        st.warning(f"Readiness information unavailable: {ready_error}")
-
-    st.markdown(f"[Open FastAPI documentation]({API_URL}/docs)")
-    st.markdown("[Prometheus](http://localhost:9090)")
-    st.markdown("[Grafana](http://localhost:3000)")
-    st.markdown("[MLflow](http://localhost:5001)")
-
-    st.caption(
-        "Monitoring links require the corresponding services "
-        "to be running locally."
+    s1, s2, s3 = st.columns(3)
+    s1.metric("Prometheus", "Healthy" if p_txt is not None else "Unavailable")
+    if p_err:
+        s1.caption(p_err)
+    s2.metric("Grafana", "Healthy" if g_txt is not None else "Unavailable")
+    if g_err:
+        s2.caption(g_err)
+    s3.metric(
+        "MLflow",
+        "Available" if "reachable" in mlflow_status or "local" in mlflow_status else "Unavailable",
     )
+    s3.caption(mlflow_status)
 
-
-st.divider()
-st.caption(
-    "AeroAI · CPCB-method daily AQI · "
-    "Historical readings are distinct from model predictions."
-)
+    runs = read_local_mlflow_runs(ROOT / "data" / "mlflow" / "mlflow.db")
+    if runs:
+        st.markdown("**Recent Local MLflow Runs (`data/mlflow/mlflow.db`)**")
+        st.dataframe(pd.DataFrame(runs), hide_index=True, use_container_width=True)
+    else:
+        st.info("No local MLflow runs found in `data/mlflow/mlflow.db`.")
