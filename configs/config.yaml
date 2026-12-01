@@ -18,24 +18,31 @@ features:
   - 7
   - 14
 forecast_weather:
-  enabled: false
+  enabled: true
   start: '2024-01-01'
 ingest:
   min_fraction: 0.75
+refresh:
+  openaq_location_id: 317035
+  openaq_lookback_days: 7
 mlflow:
   enabled: true
   experiment: aeroai-v2-proxy-final
   tracking_uri: http://127.0.0.1:5001
 paths:
   daily: data/processed/daily.parquet
+  datagov_raw: data/raw/datagov/datagov_site5594_latest.json
   features: data/processed/features.parquet
   forecast_raw: data/raw/forecast_prev1.parquet
   hourly: data/processed/hourly.parquet
   hourly_aqi: data/processed/hourly_aqi.parquet
   hourly_clean: data/processed/hourly_clean.parquet
+  incoming_cpcb_dir: data/incoming/cpcb
   model_dir: models/champion
   model_ready: data/processed/model_ready.parquet
   monitoring_dir: data/monitoring
+  openaq_hourly: data/processed/openaq_hourly.parquet
+  openaq_raw: data/raw/openaq/openaq_317035_latest.json
   raw_cpcb_dir: data/raw/cpcb
   weather_raw: data/raw/weather_hourly.parquet
 quality:

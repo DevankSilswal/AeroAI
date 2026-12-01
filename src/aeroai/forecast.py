@@ -90,21 +90,25 @@ def load_feature_inputs(
     fc_status = "off"
     fc_failures = 0
     if cfg.get("forecast_weather", {}).get("enabled"):
+        fc_path = resolve_optional(cfg, "forecast_raw", "data/raw/forecast_prev1.parquet")
+        cached_fc = (
+            daily_weather(pd.read_parquet(fc_path), prefix="fc_") if fc_path.exists() else None
+        )
         if allow_live_weather:
             try:
-                fc = daily_weather(
+                live_fc = daily_weather(
                     fetch_tomorrow_forecast(cfg["station"]["lat"], cfg["station"]["lon"]),
                     prefix="fc_",
                 )
+                fc = live_fc.combine_first(cached_fc) if cached_fc is not None else live_fc
                 fc_status = "live"
             except requests.RequestException:
                 fc_failures = 1
-                fc_status = "unavailable"
+                fc = cached_fc
+                fc_status = "cached" if cached_fc is not None else "unavailable"
         else:
-            fc_path = resolve_optional(cfg, "forecast_raw", "data/raw/forecast_prev1.parquet")
-            if fc_path.exists():
-                fc = daily_weather(pd.read_parquet(fc_path), prefix="fc_")
-                fc_status = "cached"
+            fc = cached_fc
+            fc_status = "cached" if cached_fc is not None else "unavailable"
 
     f = cfg["features"]
     X, _ = build_features(
@@ -166,9 +170,11 @@ def generate_forecast(
         raise ValueError(f"Latest valid input date {last_day.date()} missing from feature matrix")
 
     required_features = list(meta["features"])
-    missing_cols = [c for c in required_features if c not in X.columns]
-    if missing_cols:
-        raise ValueError(f"Feature schema mismatch; missing columns: {missing_cols[:5]}")
+    missing_core = [
+        c for c in required_features if c not in X.columns and not c.startswith(("fc_", "wx_"))
+    ]
+    if missing_core:
+        raise ValueError(f"Feature schema mismatch; missing columns: {missing_core[:5]}")
 
     row = X.reindex(columns=required_features).loc[[last_day]]
     if row["AQI"].isna().any():

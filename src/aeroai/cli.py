@@ -9,14 +9,16 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 
 from aeroai.aqi import daily_aqi, hourly_derived_aqi
-from aeroai.config import load_config, resolve
+from aeroai.config import ROOT, load_config, resolve
 from aeroai.features import build_features, daily_weather
 from aeroai.forecast import generate_forecast, resolve_optional
 from aeroai.timeutil import now_ist
 from aeroai.validate import validate_hourly
 
+load_dotenv(ROOT / ".env")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -422,7 +424,31 @@ def cmd_forecast(cfg, args=None):
     print(json.dumps(payload, indent=2))
 
 
+def cmd_refresh(cfg, args=None):
+    from aeroai.ingest.refresh import run_daily_refresh
+
+    report = run_daily_refresh(
+        cfg,
+        cpcb_csv_url=getattr(args, "cpcb_url", None),
+        enable_secondary=not bool(getattr(args, "no_secondary", False)),
+        enable_backup=not bool(getattr(args, "no_backup", False)),
+    )
+    _record_stage(
+        cfg,
+        "refresh",
+        "success" if report["primary_cpcb"]["status"] == "success" else "warning",
+        {
+            "primary_status": report["primary_cpcb"]["status"],
+            "primary_age_days": report["primary_cpcb"].get("data_age_days"),
+            "secondary_status": report["secondary_datagov"].get("status"),
+            "backup_status": report["backup_openaq"].get("status"),
+        },
+    )
+    print(json.dumps(report, indent=2))
+
+
 COMMANDS = {
+    "refresh": cmd_refresh,
     "ingest": cmd_ingest,
     "clean": cmd_clean,
     "weather": cmd_weather,
@@ -437,6 +463,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="aeroai")
     ap.add_argument("command", choices=COMMANDS)
     ap.add_argument("--config", default=None)
+    ap.add_argument(
+        "--cpcb-url",
+        default=None,
+        help="refresh only: optional CPCB 15-minute CSV URL to validate and stage.",
+    )
+    ap.add_argument(
+        "--no-secondary",
+        action="store_true",
+        help="refresh only: skip data.gov.in secondary API check.",
+    )
+    ap.add_argument(
+        "--no-backup",
+        action="store_true",
+        help="refresh only: skip OpenAQ backup source refresh.",
+    )
     ap.add_argument(
         "--force-promote",
         action="store_true",

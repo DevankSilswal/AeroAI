@@ -1,8 +1,8 @@
 {
   "model_name": "xgboost",
-  "model_version": "v2-2026-11-28-1280997b",
-  "trained_at": "2026-12-01T10:21:11.798342+05:30",
-  "trained_at_utc": "2026-12-01T04:51:11.798342+00:00",
+  "model_version": "v2-2026-11-28-98b911f9",
+  "trained_at": "2026-12-01T11:19:46.878704+05:30",
+  "trained_at_utc": "2026-12-01T05:49:46.878704+00:00",
   "timezone": "Asia/Kolkata",
   "features": [
     "PM2.5",
@@ -67,6 +67,13 @@
     "wx_wind_speed_10m",
     "wx_surface_pressure",
     "wx_cloud_cover",
+    "fc_temperature_2m",
+    "fc_relative_humidity_2m",
+    "fc_precipitation",
+    "fc_wind_speed_10m",
+    "fc_surface_pressure",
+    "fc_cloud_cover",
+    "fc_rain_day",
     "doy_sin",
     "doy_cos",
     "dow",
@@ -85,44 +92,44 @@
   "train_rows": 1147,
   "seed": 42,
   "xgboost_params": {
-    "max_depth": 3,
-    "learning_rate": 0.03,
-    "n_estimators": 500,
+    "max_depth": 2,
+    "learning_rate": 0.06,
+    "n_estimators": 300,
     "min_child_weight": 3,
     "subsample": 0.8,
-    "colsample_bytree": 0.8,
-    "reg_lambda": 2.0,
+    "colsample_bytree": 0.9,
+    "reg_lambda": 5.0,
     "reg_alpha": 0.0,
-    "gamma": 0.0
+    "gamma": 0.1
   },
   "metrics": {
     "xgboost": {
-      "rmse": 28.93455411674203,
-      "mae": 19.884377938729745,
-      "r2": 0.7369810556569056,
+      "rmse": 28.52460374260018,
+      "mae": 19.745195223961346,
+      "r2": 0.7443812646578046,
       "fold_rmse": [
-        36.866,
-        27.217,
-        21.057,
-        26.592
+        35.755,
+        26.882,
+        20.27,
+        27.054
       ],
       "fold_mae": [
-        29.656,
-        19.797,
-        14.431,
-        15.444
+        28.955,
+        20.017,
+        13.927,
+        15.799
       ],
       "fold_r2": [
-        0.4772,
-        0.822,
-        0.3705,
-        0.5538
+        0.5082,
+        0.8263,
+        0.4166,
+        0.5381
       ],
       "by_season_rmse": {
-        "monsoon": 19.683309724441315,
-        "post-monsoon": 30.416595243391416,
-        "pre-monsoon": 26.55188304295694,
-        "winter": 37.678778523668555
+        "monsoon": 18.643483620580046,
+        "post-monsoon": 31.484353659024315,
+        "pre-monsoon": 26.2662535332067,
+        "winter": 36.52435091637656
       },
       "tuning": {
         "method": "12 candidates; two expanding chronological validation windows",
@@ -145,6 +152,20 @@
             "fold": 2,
             "params": {
               "max_depth": 2,
+              "learning_rate": 0.04,
+              "n_estimators": 450,
+              "min_child_weight": 5,
+              "subsample": 0.9,
+              "colsample_bytree": 0.8,
+              "reg_lambda": 2.0,
+              "reg_alpha": 0.1,
+              "gamma": 0.0
+            }
+          },
+          {
+            "fold": 3,
+            "params": {
+              "max_depth": 2,
               "learning_rate": 0.02,
               "n_estimators": 700,
               "min_child_weight": 3,
@@ -152,20 +173,6 @@
               "colsample_bytree": 0.8,
               "reg_lambda": 5.0,
               "reg_alpha": 0.0,
-              "gamma": 0.0
-            }
-          },
-          {
-            "fold": 3,
-            "params": {
-              "max_depth": 4,
-              "learning_rate": 0.02,
-              "n_estimators": 700,
-              "min_child_weight": 5,
-              "subsample": 0.8,
-              "colsample_bytree": 0.8,
-              "reg_lambda": 10.0,
-              "reg_alpha": 0.1,
               "gamma": 0.0
             }
           },
@@ -185,7 +192,7 @@
           }
         ]
       },
-      "skill_vs_persistence": 0.2420085155544397,
+      "skill_vs_persistence": 0.25274788590696207,
       "folds_won_pct": 0.75
     },
     "persistence": {
@@ -221,16 +228,16 @@
     }
   },
   "gate": {
-    "skill": 0.2420085155544397,
+    "skill": 0.25274788590696207,
     "min_skill": 0.05,
     "folds_won_pct": 0.75,
     "min_folds_won_pct": 0.6,
     "skill_ci90": [
-      0.0885,
-      0.371
+      0.0999,
+      0.3806
     ],
     "ci_method": "calendar_contiguous_moving_block_bootstrap",
     "promote": true
   },
-  "model_sha256": "1280997b8c8513913c3525663d13876d708e05df78bdffdd0ab0845ca592cc0d"
+  "model_sha256": "98b911f9b8d3919f35f7dc606305f7edeed52d2a77d84cebe8030fbc5b3817ca"
 }
