@@ -14,7 +14,16 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-SKIP = {"doy_sin", "doy_cos", "dow", "days_to_diwali", "diwali_window", "stubble_season", "winter"}
+SKIP = {
+    "doy_sin",
+    "doy_cos",
+    "dow",
+    "is_weekend",
+    "days_to_diwali",
+    "diwali_window",
+    "stubble_season",
+    "winter",
+}
 
 
 def _psi_arrays(ref: np.ndarray, cur: np.ndarray, bins: int = 10) -> float:

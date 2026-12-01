@@ -92,7 +92,19 @@ def main() -> None:
         "--result", type=Path, default=Path("data/monitoring/promotion_result.json")
     )
     args = parser.parse_args()
-    promote(args.candidate_dir, args.champion_dir, args.report, args.result)
+    promoted = promote(args.candidate_dir, args.champion_dir, args.report, args.result)
+    status_path = args.result.parent / "pipeline_status.json"
+    if status_path.exists():
+        from aeroai.timeutil import now_ist
+
+        payload = json.loads(status_path.read_text(encoding="utf-8"))
+        payload.setdefault("stages", {})["promotion"] = {
+            "status": "success" if promoted else "skipped",
+            "updated_at_ist": now_ist().isoformat(),
+            "details": json.loads(args.result.read_text(encoding="utf-8")),
+        }
+        payload["last_updated_ist"] = now_ist().isoformat()
+        status_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import socket
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 import numpy as np
 import pandas as pd
@@ -22,6 +25,11 @@ from sklearn.metrics import mean_absolute_error, r2_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
+
+from aeroai.config import ROOT
+from aeroai.timeutil import IST
+
+logger = logging.getLogger(__name__)
 
 SEASONS = {
     12: "winter",
@@ -426,6 +434,9 @@ def evaluate(
 
     oof = {name: [] for name in names}
     fold_rmse = {name: [] for name in names}
+    fold_mae = {name: [] for name in names}
+    fold_r2 = {name: [] for name in names}
+    fold_ranges = []
     idx_all = []
     y_all = []
     tuned_params_by_fold = []
@@ -434,6 +445,17 @@ def evaluate(
         Xtr, ytr = X.iloc[tr], y.iloc[tr]
         Xte, yte = X.iloc[te], y.iloc[te]
 
+        fold_ranges.append(
+            {
+                "fold": fold_number,
+                "train_start": str(Xtr.index.min().date()),
+                "train_end": str(Xtr.index.max().date()),
+                "train_rows": int(len(Xtr)),
+                "test_start": str(Xte.index.min().date()),
+                "test_end": str(Xte.index.max().date()),
+                "test_rows": int(len(Xte)),
+            }
+        )
         idx_all.append(Xte.index)
         y_all.append(yte.to_numpy())
 
@@ -455,6 +477,10 @@ def evaluate(
 
             oof[name].append(predictions)
             fold_rmse[name].append(rmse(yte, predictions))
+            fold_mae[name].append(float(mean_absolute_error(yte, predictions)))
+            fold_r2[name].append(
+                float(r2_score(yte, predictions)) if len(yte) >= 2 else float("nan")
+            )
 
     y_cat = np.concatenate(y_all)
     idx_cat = pd.DatetimeIndex(np.concatenate([idx.to_numpy() for idx in idx_all]))
@@ -471,6 +497,8 @@ def evaluate(
             "mae": float(mean_absolute_error(y_cat[valid], predictions[valid])),
             "r2": float(r2_score(y_cat[valid], predictions[valid])),
             "fold_rmse": [round(value, 3) for value in fold_rmse[name]],
+            "fold_mae": [round(value, 3) for value in fold_mae[name]],
+            "fold_r2": [round(value, 4) for value in fold_r2[name]],
             "by_season_rmse": {
                 season: rmse(
                     y_cat[valid & (seasons == season)],
@@ -487,12 +515,17 @@ def evaluate(
     }
 
     base_rmse = results["persistence"]["rmse"]
+    baseline_fold_scores = np.asarray(fold_rmse["persistence"])
 
     for name in names:
         results[name]["skill_vs_persistence"] = 1 - results[name]["rmse"] / base_rmse
+        if name == "persistence":
+            results[name]["folds_won_pct"] = 0.0
+        else:
+            scores = np.asarray(fold_rmse[name])
+            results[name]["folds_won_pct"] = float(np.mean(scores < baseline_fold_scores))
 
     xgb_fold_scores = np.asarray(fold_rmse["xgboost"])
-    baseline_fold_scores = np.asarray(fold_rmse["persistence"])
     wins = float(np.mean(xgb_fold_scores < baseline_fold_scores))
 
     ci_lo, ci_hi = skill_ci(
@@ -518,8 +551,20 @@ def evaluate(
     }
 
     return {
+        "evaluated_at_ist": datetime.now(IST).isoformat(),
+        "dataset": "CPCB hourly -> daily CPCB-method AQI + hourly intraday & weather features",
+        "target_definition": "AQI(t+1): next calendar day official-method CPCB daily AQI",
+        "forecast_horizon": "next_day (+1d / 24h daily CPCB AQI)",
+        "train_start": str(X.index.min().date()),
+        "train_end": str(X.index.max().date()),
+        "eval_start": str(idx_cat.min().date()),
+        "eval_end": str(idx_cat.max().date()),
         "n_folds": len(folds),
         "n_rows": int(len(X)),
+        "n_eval_rows": int(len(y_cat)),
+        "n_features": int(X.shape[1]),
+        "features": list(X.columns),
+        "fold_ranges": fold_ranges,
         "results": results,
         "gate": gate,
     }
@@ -544,17 +589,28 @@ def fit_and_save_champion(
     model_dir.mkdir(parents=True, exist_ok=True)
     model_path = model_dir / "model.json"
     model.save_model(model_path)
+    model_sha = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    now_local = datetime.now(IST)
 
     meta = {
-        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "model_name": "xgboost",
+        "model_version": f"v2-{data_end}-{model_sha[:8]}",
+        "trained_at": now_local.isoformat(),
+        "trained_at_utc": now_local.astimezone(timezone.utc).isoformat(),
+        "timezone": "Asia/Kolkata",
         "features": list(X.columns),
         "target": "AQI next day (CPCB method, daily)",
+        "forecast_horizon": "next_day (+1d / 24h daily CPCB AQI)",
+        "prediction_type": "model_estimate",
+        "train_start": str(X_train.index.min().date()),
+        "train_end": str(X_train.index.max().date()),
         "data_end": data_end,
         "train_rows": int(lab.sum()),
+        "seed": int(cfg["training"]["seed"]),
         "xgboost_params": best_params,
         "metrics": {key: report["results"][key] for key in ("xgboost", "persistence")},
         "gate": report["gate"],
-        "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
+        "model_sha256": model_sha,
     }
 
     (model_dir / "metadata.json").write_text(
@@ -564,43 +620,172 @@ def fit_and_save_champion(
     return model_path
 
 
-def log_mlflow(cfg: dict, report: dict) -> None:
+def generate_performance_report(report: dict, metadata: dict | None = None) -> str:
+    """Create an honest Markdown performance report comparing XGBoost against baselines."""
+    res = report.get("results", {})
+    gate = report.get("gate", {})
+    xgb = res.get("xgboost", {})
+    pers = res.get("persistence", {})
+    ridge = res.get("ridge", {})
+
+    lines = [
+        "# AeroAI Model Performance Report",
+        "",
+        f"- **Evaluated at (IST):** {report.get('evaluated_at_ist', 'N/A')}",
+        f"- **Dataset:** {report.get('dataset', 'CPCB site_5594')}",
+        f"- **Target definition:** {report.get('target_definition', 'AQI(t+1)')}",
+        f"- **Forecast horizon:** {report.get('forecast_horizon', 'next_day (+1d / 24h)')}",
+        f"- **Full labelled history:** {report.get('train_start', 'N/A')} -> "
+        f"{report.get('train_end', 'N/A')} ({report.get('n_rows', 'N/A')} days)",
+        f"- **Walk-forward evaluation window:** {report.get('eval_start', 'N/A')} -> "
+        f"{report.get('eval_end', 'N/A')} ({report.get('n_eval_rows', 'N/A')} "
+        f"out-of-sample days across {report.get('n_folds', 'N/A')} folds)",
+        f"- **Feature count:** {report.get('n_features', 'N/A')}",
+        "",
+        "## Model Comparison (Out-of-Sample Walk-Forward)",
+        "",
+        "| Model | MAE | RMSE | R² | Skill vs Persistence | Folds Won | Fold RMSEs |",
+        "|---|---:|---:|---:|---:|---:|---|",
+    ]
+    for name, metrics in res.items():
+        if not isinstance(metrics, dict):
+            continue
+        lines.append(
+            f"| {name} | {metrics.get('mae', 0):.2f} | {metrics.get('rmse', 0):.2f} | "
+            f"{metrics.get('r2', 0):.3f} | {metrics.get('skill_vs_persistence', 0):+.1%} | "
+            f"{metrics.get('folds_won_pct', 0):.0%} | {metrics.get('fold_rmse', [])} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Plain-Language Metric Guide",
+            "",
+            "- **MAE (Mean Absolute Error):** Average absolute error in AQI points "
+            "(lower is better).",
+            "- **RMSE (Root Mean Squared Error):** Error penalizing large misses more heavily "
+            "(lower is better).",
+            "- **R²:** Fraction of AQI variance explained relative to the mean "
+            "(higher is better, max 1.0).",
+            "- **Skill vs Persistence:** `1 - RMSE(model) / RMSE(persistence)`. "
+            "Positive means the model beats tomorrow = today.",
+            "",
+            "## Honest Assessment & Promotion Decision",
+            "",
+            f"- **XGBoost vs Persistence:** XGBoost achieves RMSE {xgb.get('rmse', 0):.2f} "
+            f"vs Persistence {pers.get('rmse', 0):.2f} "
+            f"({xgb.get('skill_vs_persistence', 0):+.1%} skill, 90% block-bootstrap CI "
+            f"{gate.get('skill_ci90', [])}, won {gate.get('folds_won_pct', 0):.0%} of folds).",
+        ]
+    )
+    if ridge:
+        lines.append(
+            f"- **XGBoost vs Ridge:** Ridge linear baseline achieves RMSE "
+            f"{ridge.get('rmse', 0):.2f} "
+            f"(MAE {ridge.get('mae', 0):.2f}, R² {ridge.get('r2', 0):.3f})."
+        )
+    lines.extend(
+        [
+            f"- **Promotion gate passed:** `{gate.get('promote')}` "
+            f"(requires skill >= {gate.get('min_skill')}, "
+            f"folds won >= {gate.get('min_folds_won_pct')}, and 90% CI lower bound > 0).",
+        ]
+    )
+    if metadata:
+        lines.extend(
+            [
+                f"- **Candidate / Champion version:** `{metadata.get('model_version', 'N/A')}`",
+                f"- **Model SHA256:** `{metadata.get('model_sha256', 'N/A')}`",
+            ]
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _resolve_mlflow_uri(configured_uri: str | None) -> str | None:
+    """Use configured MLflow URI if reachable; else fall back to local sqlite DB."""
+    if not configured_uri:
+        return None
+    parsed = urlparse(configured_uri)
+    if parsed.scheme in {"http", "https"} and parsed.hostname:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            with socket.create_connection((parsed.hostname, port), timeout=0.5):
+                return configured_uri
+        except OSError:
+            local_db = ROOT / "data" / "mlflow" / "mlflow.db"
+            local_db.parent.mkdir(parents=True, exist_ok=True)
+            fallback = f"sqlite:///{local_db}"
+            logger.warning(
+                "MLflow server %s unreachable; falling back to %s", configured_uri, fallback
+            )
+            return fallback
+    return configured_uri
+
+
+def log_mlflow(
+    cfg: dict,
+    report: dict,
+    model_meta: dict | None = None,
+    extra_artifacts: list[Path] | None = None,
+) -> str | None:
     """Log walk-forward metrics, promotion decision, and report to MLflow."""
-    import mlflow
+    try:
+        import mlflow
+    except ImportError:
+        logger.warning("mlflow is not installed; skipping experiment tracking")
+        return None
 
     settings = cfg.get("mlflow", {})
-    tracking_uri = settings.get("tracking_uri")
+    tracking_uri = _resolve_mlflow_uri(settings.get("tracking_uri"))
     if tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
 
     mlflow.set_experiment(settings["experiment"])
 
     gate = report["gate"]
-    with mlflow.start_run(run_name="walk-forward"):
+    with mlflow.start_run(run_name="walk-forward") as run:
         mlflow.set_tags(
             {
                 "project": "AeroAI",
                 "run_type": "walk_forward_training",
                 "promotion_status": str(gate["promote"]),
+                "model_type": "xgboost",
                 "model_candidate": "xgboost",
+                "model_version": str((model_meta or {}).get("model_version", "candidate")),
+                "model_checksum": str((model_meta or {}).get("model_sha256", "not_saved")),
+                "training_timestamp": str(
+                    (model_meta or {}).get("trained_at", report.get("evaluated_at_ist", ""))
+                ),
             }
         )
 
-        mlflow.log_params(
-            {
-                "n_folds": report["n_folds"],
-                "n_rows": report["n_rows"],
-                "min_skill": gate["min_skill"],
-                "min_folds_won_pct": gate["min_folds_won_pct"],
-            }
-        )
+        params: dict[str, object] = {
+            "n_folds": report["n_folds"],
+            "n_rows": report["n_rows"],
+            "n_features": report.get("n_features", len(report.get("features", []))),
+            "train_start": report.get("train_start", ""),
+            "train_end": report.get("train_end", ""),
+            "eval_start": report.get("eval_start", ""),
+            "eval_end": report.get("eval_end", ""),
+            "forecast_horizon": report.get("forecast_horizon", "next_day"),
+            "min_skill": gate["min_skill"],
+            "min_folds_won_pct": gate["min_folds_won_pct"],
+            "seed": cfg["training"]["seed"],
+        }
+        if model_meta and isinstance(model_meta.get("xgboost_params"), dict):
+            for k, v in model_meta["xgboost_params"].items():
+                params[f"xgb_{k}"] = v
+        mlflow.log_params(params)
 
         metrics = {}
         for name, result in report["results"].items():
-            for metric in ("rmse", "mae", "r2", "skill_vs_persistence"):
+            for metric in ("rmse", "mae", "r2", "skill_vs_persistence", "folds_won_pct"):
                 value = result.get(metric)
                 if value is not None:
                     metrics[f"{name}_{metric}"] = float(value)
+            for idx, fv in enumerate(result.get("fold_rmse", []), start=1):
+                metrics[f"{name}_fold{idx}_rmse"] = float(fv)
 
         metrics.update(
             {
@@ -614,3 +799,11 @@ def log_mlflow(cfg: dict, report: dict) -> None:
 
         mlflow.log_metrics(metrics)
         mlflow.log_dict(report, "training_report.json")
+        if report.get("features"):
+            mlflow.log_dict({"features": report["features"]}, "feature_schema.json")
+        if model_meta:
+            mlflow.log_dict(model_meta, "model_metadata.json")
+        for art in extra_artifacts or []:
+            if art.exists():
+                mlflow.log_artifact(str(art))
+        return run.info.run_id

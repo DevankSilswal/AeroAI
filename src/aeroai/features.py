@@ -1,9 +1,11 @@
-"""Daily feature engineering.
+"""Daily + hourly-derived feature engineering for next-day AQI forecasting.
 
-Forecast timing: the model runs at the end of day t and predicts AQI of day t+1.
-Every feature therefore uses information from day <= t only (rolling windows are inclusive of t,
-lags are positive). Calendar/event features describe the *target* day t+1, which is known in
-advance. The target is AQI(t+1).
+Forecast timing: the model runs after hour 23:00 of day t and predicts the
+CPCB-method daily AQI of day t+1. Every feature therefore uses information from
+timestamps <= day t 23:00 only (daily rolling windows are inclusive of t, lags
+are positive, and intraday hourly features use only hours 00:00..23:00 of day t).
+Calendar/event features describe the *target* day t+1, which is known in advance.
+The target is AQI(t+1).
 """
 
 from __future__ import annotations
@@ -65,6 +67,55 @@ def _event_features(target_dates: pd.DatetimeIndex, diwali_dates: list[str]) -> 
     )
 
 
+def hourly_intraday_features(
+    hourly: pd.DataFrame,
+    hourly_aqi: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Aggregate causal intraday hourly signals per calendar day (hours 00:00..23:00 of day t).
+
+    Strictly avoids future leakage: row `t` only reads hourly timestamps whose calendar
+    date equals `t` (00:00..23:00 IST). Missing hours remain NaN (never fabricated).
+    """
+    if hourly.empty:
+        return pd.DataFrame()
+    h = hourly.sort_index()
+    dates = h.index.normalize()
+    hrs = h.index.hour
+    idx = pd.date_range(dates.min(), dates.max(), freq="D")
+    out = pd.DataFrame(index=idx)
+
+    for p in ("PM2.5", "PM10"):
+        if p in h.columns:
+            late3 = h.loc[hrs >= 21, p].groupby(dates[hrs >= 21]).mean()
+            late6 = h.loc[hrs >= 18, p].groupby(dates[hrs >= 18]).mean()
+            daytime = (
+                h.loc[(hrs >= 10) & (hrs <= 16), p].groupby(dates[(hrs >= 10) & (hrs <= 16)]).mean()
+            )
+            out[f"{p}_last_3h"] = late3.reindex(idx)
+            out[f"{p}_last_6h"] = late6.reindex(idx)
+            out[f"{p}_daytime_mean"] = daytime.reindex(idx)
+            out[f"{p}_evening_delta"] = out[f"{p}_last_6h"] - out[f"{p}_daytime_mean"]
+            out[f"{p}_hourly_std"] = h[p].groupby(dates).std().reindex(idx)
+            out[f"{p}_valid_hours"] = h[p].groupby(dates).count().reindex(idx).fillna(0.0)
+
+    for p in ("Ozone", "NO2", "CO"):
+        if p in h.columns:
+            out[f"{p}_last_6h"] = h.loc[hrs >= 18, p].groupby(dates[hrs >= 18]).mean().reindex(idx)
+            out[f"{p}_hourly_max"] = h[p].groupby(dates).max().reindex(idx)
+
+    if (
+        hourly_aqi is not None
+        and not hourly_aqi.empty
+        and "hourly_derived_aqi" in hourly_aqi.columns
+    ):
+        ha = hourly_aqi["hourly_derived_aqi"].sort_index()
+        ha_dates = ha.index.normalize()
+        out["hourly_aqi_last"] = ha.groupby(ha_dates).last().reindex(idx)
+        out["hourly_aqi_max"] = ha.groupby(ha_dates).max().reindex(idx)
+
+    return out
+
+
 def build_features(
     daily: pd.DataFrame,
     lags: list[int],
@@ -72,6 +123,8 @@ def build_features(
     diwali_dates: list[str],
     weather_daily: pd.DataFrame | None = None,
     forecast_daily: pd.DataFrame | None = None,
+    hourly: pd.DataFrame | None = None,
+    hourly_aqi: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) indexed by day t. y is AQI(t+1) and NaN for the latest day."""
     d = daily.copy()
@@ -95,6 +148,11 @@ def build_features(
         if "PM2.5" in d:
             X[f"PM2.5_mean{w}"] = d["PM2.5"].rolling(w, min_periods=max(2, w // 2)).mean()
 
+    if hourly is not None and not hourly.empty:
+        hf = hourly_intraday_features(hourly, hourly_aqi=hourly_aqi).reindex(d.index)
+        for c in hf.columns:
+            X[c] = hf[c]
+
     for c in [c for c in d.columns if c.startswith("wx_")]:
         X[c] = d[c]
 
@@ -112,6 +170,7 @@ def build_features(
     X["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     X["doy_cos"] = np.cos(2 * np.pi * doy / 365.25)
     X["dow"] = target_dates.day_of_week.to_numpy()
+    X["is_weekend"] = (target_dates.day_of_week >= 5).astype(int)
     ev = _event_features(target_dates, diwali_dates)
     for c in ev.columns:
         X[c] = ev[c].to_numpy()
