@@ -186,6 +186,7 @@ jobs:
             data/monitoring/cleaning_report.json
             data/monitoring/pipeline_status.json
             data/raw/weather_hourly.parquet
+            data/raw/forecast_prev1.parquet
           if-no-files-found: ignore
           retention-days: 3
 

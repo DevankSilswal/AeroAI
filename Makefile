@@ -1,4 +1,4 @@
-.PHONY: install lint test security scan data train serve pipeline mlflow-train all
+.PHONY: install lint test security scan refresh data train serve pipeline mlflow-train all
 PY ?= python
 
 install:
@@ -22,6 +22,9 @@ pipeline: data train   ## ingest -> weather -> build -> train -> drift
 
 mlflow-train:    ## train and log the run to the MLflow container on :5000
 	MLFLOW_TRACKING_URI=http://localhost:5000 $(PY) -m aeroai.cli train
+
+refresh:         ## 3-tier refresh: primary CPCB CSV -> secondary data.gov.in -> backup OpenAQ
+	$(PY) -m aeroai.cli refresh
 
 data:            ## real CPCB files must be in data/raw/cpcb first
 	$(PY) -m aeroai.cli ingest

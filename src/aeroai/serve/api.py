@@ -297,4 +297,6 @@ def status():
         "cleaning_report": _read_json_safe(mon / "cleaning_report.json"),
         "promotion_result": _read_json_safe(mon / "promotion_result.json"),
         "pipeline_status": _read_json_safe(mon / "pipeline_status.json"),
+        "refresh_report": _read_json_safe(mon / "refresh_report.json"),
+        "source_manifest": _read_json_safe(mon / "source_manifest.json"),
     }

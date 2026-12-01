@@ -26,7 +26,12 @@ AeroAI v2 resolves this with an **hourly-to-daily forecasting architecture**:
 - **Coordinates:** `30.2694° N, 78.0442° E`
 - **Primary Source:** CPCB CCR Data Repository (`Raw_Data_<year>_site_5594_doon_university_dehradun_ukpcb_15M.csv`, 2022–2026)
 - **Observed CPCB Coverage (current snapshot):** `2022-04-22 16:00:00` to `2026-11-28 23:00:00` IST (`166,464` raw 15-minute rows → `36,888` hourly rows; `313` hours dropped under the 75% completeness rule; `1,682` calendar days; `1,293` valid CPCB-method AQI days; `1,147` labelled model-ready days).
-- **Optional Weather Context:** Open-Meteo ERA5 reanalysis (`weather_hourly.parquet`, `Asia/Kolkata`) aggregated per day `t` (`wx_*`), plus optional Open-Meteo Previous Runs day-ahead weather (`forecast_weather.enabled: false` by default).
+- **Optional Weather Context:** Open-Meteo ERA5 reanalysis (`weather_hourly.parquet`, `Asia/Kolkata`) aggregated per day `t` (`wx_*`), plus Open-Meteo Previous Runs day-ahead weather forecasts (`forecast_weather.enabled: true`, `forecast_prev1.parquet` / live forecast at inference).
+- **3-Tier Daily Data Refresh (`aeroai refresh`):**
+  1. **Primary:** CPCB CCR 15-minute CSVs (`data/raw/cpcb/`), validated with SHA256 checksums and IST source timestamps (`data/monitoring/source_manifest.json`).
+  2. **Secondary:** `data.gov.in` official CPCB AQI API (`AQI_API_KEY`), stored separately under `data/raw/datagov/`.
+  3. **Backup:** OpenAQ v3 (`OPENAQ_API_KEY`, location `317035`), stored separately under `data/raw/openaq/` and `data/processed/openaq_hourly.parquet` (`is_official_cpcb=False`).
+  - Failed downloads preserve prior valid snapshots, and primary data older than `3` days always triggers a stale warning without faking live readings.
 
 ---
 
@@ -83,20 +88,20 @@ Each training row is indexed by day `t` and predicts `AQI(t+1)`:
 - **Hyperparameter tuning:** Inside each training fold only, 12 XGBoost configurations are evaluated on two strictly chronological inner splits (`65%→80%`, `80%→100%`).
 - **Baselines compared on identical folds:** Persistence (`AQI(t+1) = AQI(t)`), Monthly Climatology, Ridge Regression, XGBoost (direct), and `xgb_subindex` (per-pollutant sub-index max).
 
-### Actual Measured Walk-Forward Results (`70` features, `1,147` labelled days)
+### Actual Measured Walk-Forward Results (`77` features, `1,147` labelled days)
 
 | Model | MAE | RMSE | R² | Skill vs Persistence | Folds Won | Fold RMSEs |
 |---|---:|---:|---:|---:|---:|---|
 | `persistence` | 22.79 | 38.17 | 0.542 | +0.0% | 0% | `[46.182, 21.157, 21.783, 44.806]` |
 | `climatology` | 37.47 | 52.04 | 0.149 | -36.3% | 0% | `[56.406, 67.772, 27.180, 51.060]` |
-| `ridge` | 20.11 | 28.49 | 0.745 | +25.4% | 75% | `[37.681, 26.994, 19.454, 25.109]` |
-| **`xgboost`** | **19.88** | **28.93** | **0.737** | **+24.2%** | **75%** | **`[36.866, 27.217, 21.057, 26.592]`** |
-| `xgb_subindex` | 20.29 | 30.47 | 0.708 | +20.2% | 75% | `[38.445, 32.238, 20.520, 27.264]` |
+| `ridge` | 19.72 | 28.48 | 0.745 | +25.4% | 75% | `[36.800, 26.551, 18.433, 26.759]` |
+| **`xgboost`** | **19.75** | **28.52** | **0.744** | **+25.3%** | **75%** | **`[35.755, 26.882, 20.270, 27.054]`** |
+| `xgb_subindex` | 19.32 | 28.52 | 0.744 | +25.3% | 75% | `[36.479, 28.399, 19.082, 26.023]` |
 
-- **Honest comparison:** Adding causal intraday hourly features reduced XGBoost RMSE from `31.48` to `28.93` (+24.2% skill vs persistence; best overall MAE at `19.88`), while the simpler `ridge` linear baseline achieved a slightly lower RMSE (`28.49`, R² `0.745`). Both strongly outperform persistence overall while trailing persistence in pre-monsoon fold 2 (`27.22` vs `21.16`).
+- **Honest comparison:** Adding causal intraday hourly features + Open-Meteo day-ahead weather improved XGBoost RMSE from `31.48` → `28.52` (+25.3% skill vs persistence; MAE `19.75`, R² `0.744`), nearly matching the linear `ridge` baseline (`28.48`). Both strongly outperform persistence overall while trailing persistence in low-variance pre-monsoon fold 2 (`26.88` vs `21.16`).
 - **Promotion gate (`configs/config.yaml`):** Requires `skill >= 0.05`, `folds_won_pct >= 0.60`, and `90% calendar-contiguous block-bootstrap CI lower bound > 0`.
-  - **Measured gate outcome:** `skill = +0.242`, `folds_won_pct = 0.75`, `90% CI = [0.0885, 0.3710]` → **`promote = True`**.
-  - **Active Champion:** `v2-2026-11-28-1280997b` (native XGBoost JSON, SHA256 verified before every inference/promotion).
+  - **Measured gate outcome:** `skill = +0.2527`, `folds_won_pct = 0.75`, `90% CI = [0.0999, 0.3806]` → **`promote = True`**.
+  - **Active Champion:** `v2-2026-11-28-98b911f9` (native XGBoost JSON, SHA256 verified before every inference/promotion).
 
 ---
 
@@ -161,6 +166,7 @@ cp .env.example .env   # set AEROAI_API_KEY
 
 ### Run Complete Pipeline
 ```bash
+python -m aeroai.cli refresh
 python -m aeroai.cli ingest
 python -m aeroai.cli clean
 python -m aeroai.cli weather

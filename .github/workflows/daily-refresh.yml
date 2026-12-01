@@ -1,0 +1,68 @@
+name: AeroAI Daily Data Refresh
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # 08:00 IST daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aeroai-daily-refresh
+  cancel-in-progress: false
+
+jobs:
+  daily-refresh:
+    name: "Daily 3-Tier Data Refresh (CPCB -> data.gov.in -> OpenAQ)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Restore CPCB release baseline (preserves valid raw data)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/raw/cpcb /tmp/cpcb
+          gh release download data-v1 -R "${GITHUB_REPOSITORY}" \
+            -p "cpcb-site5594-2022-2026.zip" -D /tmp/cpcb
+          unzip -q /tmp/cpcb/cpcb-site5594-2022-2026.zip -d data/raw/cpcb
+      - name: Attempt 3-tier refresh and write SHA256 source manifest
+        env:
+          AQI_API_KEY: ${{ secrets.AQI_API_KEY }}
+          OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
+          AEROAI_CPCB_CSV_URL: ${{ vars.AEROAI_CPCB_CSV_URL }}
+        run: |
+          python -m aeroai.cli refresh
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rep = json.loads(Path("data/monitoring/refresh_report.json").read_text())
+          man = json.loads(Path("data/monitoring/source_manifest.json").read_text())
+          assert rep["primary_cpcb"]["files_count"] > 0
+          assert all(f["sha256"] for f in rep["primary_cpcb"]["files"])
+          print("Primary CPCB files:", rep["primary_cpcb"]["files_count"], "stale:", rep["primary_is_stale"])
+          print("Secondary data.gov.in:", rep["secondary_datagov"]["status"])
+          print("Backup OpenAQ:", rep["backup_openaq"]["status"])
+          assert "sources" in man
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aeroai-refresh-manifest
+          path: |
+            data/monitoring/source_manifest.json
+            data/monitoring/refresh_report.json
+            data/raw/datagov/
+            data/raw/openaq/
+            data/processed/openaq_hourly.parquet
+          if-no-files-found: ignore
+          retention-days: 7

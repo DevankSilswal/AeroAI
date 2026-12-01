@@ -236,6 +236,8 @@ training_report = read_json(mon_dir / "training_report.json")
 drift_report = read_json(mon_dir / "drift_report.json")
 promotion_result = read_json(mon_dir / "promotion_result.json")
 pipeline_status = read_json(mon_dir / "pipeline_status.json")
+refresh_report = read_json(mon_dir / "refresh_report.json")
+source_manifest = read_json(mon_dir / "source_manifest.json")
 metadata = read_json(model_dir / "metadata.json")
 model_file = model_dir / "model.json"
 
@@ -775,6 +777,7 @@ with quality_tab:
     st.divider()
     st.subheader("Pipeline Execution Status")
     expected_stages = [
+        "refresh",
         "ingestion",
         "validation",
         "cleaning",
@@ -821,6 +824,38 @@ with quality_tab:
         feat_s = drift_report.get("features_scored")
         drift_flag = drift_report.get("drift_detected")
         st.caption(f"Feature drift: {share_f} of {feat_s} flagged (`drift_detected={drift_flag}`)")
+
+    st.divider()
+    st.subheader("3-Tier Source Refresh & Checksum Manifest")
+    if source_manifest and isinstance(source_manifest.get("sources"), dict):
+        src_rows = []
+        for tier_key, info in source_manifest["sources"].items():
+            if not isinstance(info, dict):
+                continue
+            sha = info.get("sha256")
+            if not sha and isinstance(info.get("files"), list) and info["files"]:
+                last_sha = info["files"][-1].get("sha256", "")[:10]
+                sha = f"{len(info['files'])} files (latest: {last_sha}...)"
+            elif isinstance(sha, str):
+                sha = f"{sha[:12]}..."
+            src_rows.append(
+                {
+                    "Source Tier": tier_key,
+                    "Official CPCB": info.get("is_official_cpcb"),
+                    "Status": info.get("status", "unknown"),
+                    "Latest Source Timestamp (IST)": info.get("latest_source_timestamp_ist", "N/A"),
+                    "Preserved Prior": info.get("preserved_previous", False),
+                    "SHA256": sha or "N/A",
+                }
+            )
+        st.dataframe(pd.DataFrame(src_rows), hide_index=True, use_container_width=True)
+        if refresh_report.get("warnings"):
+            for w in refresh_report["warnings"]:
+                st.warning(w)
+    else:
+        st.info(
+            "No `data/monitoring/source_manifest.json` yet. Run `python -m aeroai.cli refresh`."
+        )
 
 # F. API & MONITORING
 with services_tab:
