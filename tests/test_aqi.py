@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from aeroai.aqi import daily_aqi, sub_index
+from aeroai.aqi import daily_aqi, hourly_derived_aqi, sub_index
 
 
 def test_subindex_breakpoints():
@@ -10,6 +10,25 @@ def test_subindex_breakpoints():
     assert out.iloc[:6].tolist() == [0, 50, 100, 200, 300, 400]
     assert out.iloc[6] == 500
     assert out.iloc[7:].isna().all()
+
+
+def test_all_seven_cpcb_pollutants_and_boundary_values():
+    expected_midpoints = {
+        "PM2.5": (45.0, 75),
+        "PM10": (175.0, 150),
+        "NO2": (40.0, 50),
+        "SO2": (80.0, 100),
+        "NH3": (200.0, 50),
+        "CO": (1.5, 75),
+        "Ozone": (100.0, 100),
+    }
+    for pol, (val, expected) in expected_midpoints.items():
+        s = pd.Series([0.0, val, -0.1, 1e6])
+        res = sub_index(s, pol)
+        assert res.iloc[0] == 0
+        assert res.iloc[1] == expected
+        assert np.isnan(res.iloc[2])
+        assert res.iloc[3] == 500
 
 
 def test_subindex_interpolates():
@@ -44,7 +63,26 @@ def test_full_day_gap_does_not_crash(hourly):
     d = daily_aqi(h)
     assert np.isnan(d.loc["2024-01-08", "AQI"])
     assert pd.isna(d.loc["2024-01-08", "dominant"])
+    # Missing day must not inherit previous day's 8-hour CO or Ozone rolling window
+    assert np.isnan(d.loc["2024-01-08", "CO"])
+    assert np.isnan(d.loc["2024-01-08", "Ozone"])
     assert d.loc["2024-01-07", "AQI"] > 0
+
+
+def test_hourly_derived_aqi_is_causal_and_labelled_non_official(hourly):
+    est = hourly_derived_aqi(hourly)
+    assert "hourly_derived_aqi" in est.columns
+    assert (est["is_official_cpcb_aqi"] == False).all()  # noqa: E712
+    assert est["hourly_derived_aqi"].notna().any()
+
+    # Mutating future hours must not affect earlier hourly derived AQI estimates
+    h2 = hourly.copy()
+    t = pd.Timestamp("2024-01-15 12:00")
+    h2.loc[t + pd.Timedelta(hours=1) :, ["PM2.5", "PM10", "Ozone"]] *= 5
+    est2 = hourly_derived_aqi(h2)
+    pd.testing.assert_series_equal(
+        est.loc[:t, "hourly_derived_aqi"], est2.loc[:t, "hourly_derived_aqi"]
+    )
 
 
 def test_station_weather_is_passed_through(hourly):

@@ -61,15 +61,16 @@ if d:
 if forecast:
     print(
         f"| Forecast API | AQI {forecast.get('predicted_aqi', 'n/a')} for "
-        f"{forecast.get('forecast_for', 'n/a')} ({forecast.get('category', 'n/a')}) |"
+        f"{forecast.get('forecast_for', 'n/a')} ({forecast.get('category', 'n/a')}, "
+        f"model `{forecast.get('model_version', 'n/a')}`) |"
     )
 
 if t:
     print()
-    print("| Model | RMSE | MAE | Skill vs persistence |")
-    print("|---|---:|---:|---:|")
+    print("| Model | MAE | RMSE | R² | Skill vs persistence |")
+    print("|---|---:|---:|---:|---:|")
     for name, result in t.get("results", {}).items():
         print(
-            f"| {name} | {result['rmse']:.2f} | {result['mae']:.2f} | "
-            f"{result['skill_vs_persistence']:+.1%} |"
+            f"| {name} | {result['mae']:.2f} | {result['rmse']:.2f} | "
+            f"{result.get('r2', 0):.3f} | {result['skill_vs_persistence']:+.1%} |"
         )

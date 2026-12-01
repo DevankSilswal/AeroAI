@@ -6,7 +6,8 @@ cd "$ROOT"
 printf '\n========== 1/8 CODE QUALITY + SECURITY + TESTS ==========\n'
 python -m pip install --upgrade pip
 python -m pip install -e ".[serve,dev]"
-ruff check src tests scripts
+ruff check src tests scripts streamlit_app.py
+ruff format --check src tests scripts streamlit_app.py
 bandit -r src scripts -ll
 pip-audit --skip-editable
 python -m pytest -q

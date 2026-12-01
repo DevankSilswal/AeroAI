@@ -34,9 +34,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[serve,dev]"
-      - name: Ruff
-        run: ruff check src tests scripts
+          pip install -e ".[serve,dev,dashboard]"
+      - name: Ruff lint & format check
+        run: |
+          ruff check src tests scripts streamlit_app.py
+          ruff format --check src tests scripts streamlit_app.py
       - name: Unit tests
         run: pytest -q
 
@@ -131,11 +133,12 @@ jobs:
           path: |
             data/processed/hourly.parquet
             data/monitoring/quality_report.json
+            data/monitoring/ingest_report.json
           if-no-files-found: error
           retention-days: 3
 
   build-daily:
-    name: "05 · Build Daily AQI"
+    name: "05 · Build Hourly & Daily AQI"
     runs-on: ubuntu-latest
     needs: ingest-validate
     timeout-minutes: 15
@@ -152,7 +155,10 @@ jobs:
         with:
           name: aeroai-hourly-data
           path: data
-      - name: Build daily CPCB AQI
+      - name: Fetch Open-Meteo weather archive (if reachable)
+        run: |
+          python -m aeroai.cli weather || echo "Weather API unavailable; proceeding with station observations only"
+      - name: Clean hourly observations, calculate AQI, and build features
         run: |
           mkdir -p data/processed
           python -m aeroai.cli clean
@@ -160,14 +166,27 @@ jobs:
           python - <<'PY'
           import pandas as pd
           d = pd.read_parquet("data/processed/daily.parquet")
+          ha = pd.read_parquet("data/processed/hourly_aqi.parquet")
+          mr = pd.read_parquet("data/processed/model_ready.parquet")
           assert len(d) > 0 and d["AQI"].notna().any(), "No valid daily AQI rows"
-          print(f"Built {len(d)} daily rows; {int(d['AQI'].notna().sum())} valid AQI days")
+          assert len(ha) > 0 and ha["hourly_derived_aqi"].notna().any(), "No hourly derived AQI rows"
+          assert (ha["is_official_cpcb_aqi"] == False).all(), "Hourly AQI must be flagged non-official"
+          assert len(mr) > 0, "No model-ready rows"
+          print(f"Built {len(d)} daily rows ({int(d['AQI'].notna().sum())} valid AQI days), {len(mr)} model-ready rows")
           PY
       - uses: actions/upload-artifact@v4
         with:
           name: aeroai-daily-data
-          path: data/processed/daily.parquet
-          if-no-files-found: error
+          path: |
+            data/processed/hourly_clean.parquet
+            data/processed/hourly_aqi.parquet
+            data/processed/daily.parquet
+            data/processed/features.parquet
+            data/processed/model_ready.parquet
+            data/monitoring/cleaning_report.json
+            data/monitoring/pipeline_status.json
+            data/raw/weather_hourly.parquet
+          if-no-files-found: ignore
           retention-days: 3
 
   train-compare:
@@ -187,7 +206,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: aeroai-daily-data
-          path: data/processed
+          path: data
       - name: Prepare CI config without local MLflow server
         run: |
           python - <<'PYCONFIG'
@@ -212,7 +231,9 @@ jobs:
           path: |
             models/candidate/*.json
             data/monitoring/training_report.json
+            data/monitoring/model_performance.md
             data/monitoring/drift_report.json
+            data/monitoring/pipeline_status.json
           if-no-files-found: warn
           retention-days: 3
 
@@ -269,6 +290,7 @@ jobs:
             data/monitoring/promotion_result.json
           if-no-files-found: error
           retention-days: 3
+
   publish-champion:
     name: "08 · Publish Approved Champion"
     runs-on: ubuntu-latest
@@ -313,7 +335,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: aeroai-daily-data
-          path: data/processed
+          path: data
       - uses: actions/download-artifact@v4
         with:
           name: aeroai-champion
@@ -351,6 +373,9 @@ jobs:
             sleep 1
           done
           curl -sf http://127.0.0.1:8000/health
+          curl -sf http://127.0.0.1:8000/ready
+          curl -sf http://127.0.0.1:8000/status >/dev/null
+          curl -sf http://127.0.0.1:8000/metrics/ | grep -q "aeroai_data_age_days"
           code=$(curl -sS -o forecast.json -w '%{http_code}' http://127.0.0.1:8000/forecast)
           cat forecast.json
           test "$code" = "200"
@@ -359,6 +384,9 @@ jobs:
           p = json.load(open("forecast.json"))
           assert isinstance(p.get("predicted_aqi"), (int, float))
           assert p.get("forecast_for")
+          assert p.get("model_version")
+          assert p.get("prediction_type") == "model_estimate"
+          assert p.get("is_official_cpcb_forecast") is False
           print("Forecast API returned a valid next-day AQI.")
           PY
       - uses: actions/upload-artifact@v4

@@ -5,7 +5,8 @@ install:
 	$(PY) -m pip install -e ".[serve,dev,track]"
 
 lint:
-	ruff check src tests scripts
+	ruff check src tests scripts streamlit_app.py
+	ruff format --check src tests scripts streamlit_app.py
 
 test:
 	pytest -q
